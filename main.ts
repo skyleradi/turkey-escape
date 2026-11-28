@@ -136,7 +136,11 @@ function checkReferences(gameDir) {
         problems.push(`index.html: an attribute loads ${value.slice(0, 64)}`);
       }
     }
-    for (const match of html.matchAll(/<script\b[^>]*\btype\s*=\s*["']importmap["'][^>]*>([\s\S]*?)<\/script>/gi)) {
+    // One import map at most, and it must parse: the gate refuses a page with two or with one that
+    // is not JSON, so both are caught here rather than at the upload.
+    const maps = [...html.matchAll(/<script\b[^>]*\btype\s*=\s*["']importmap["'][^>]*>([\s\S]*?)<\/script>/gi)];
+    if (maps.length > 1) problems.push(`index.html: ${maps.length} import maps, the gate allows one`);
+    for (const match of maps) {
       let map;
       try {
         map = JSON.parse(match[1]);
