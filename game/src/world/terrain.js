@@ -6,7 +6,7 @@
 import * as THREE from '../../vendor/three.module.min.js';
 import { groundHeightAt, halfWidthAt, zoneAt } from './zones.js';
 import { range } from './random.js';
-import { groundTexture, waterTexture } from './textures.js';
+import { groundMaps, waterTexture } from './textures.js';
 
 const SEGMENTS_Z = 200;
 const SEGMENTS_X = 104;
@@ -77,9 +77,20 @@ function buildGroundMesh(random) {
 
   // The texture multiplies the baked vertex colour: the zone palette stays, but the ground gains
   // the mottling and grain that a flat colour never has.
-  const material = new THREE.MeshLambertMaterial({
+  // A standard material, not Lambert: the ground is the largest surface in every frame, and it is
+  // the one that has to answer the sun. Lambert has no specular term at all, so a grazing sun slides
+  // over the field without catching the grass, which is most of why a lit plane reads as flat.
+  const maps = groundMaps(random);
+  const material = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    map: groundTexture(random),
+    map: maps.map,
+    normalMap: maps.normalMap,
+    roughnessMap: maps.roughnessMap,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughness: 1,
+    metalness: 0,
+    // A touch of sheen where the grass is wet, without lifting the whole field.
+    envMapIntensity: 0.35,
   });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.receiveShadow = true;

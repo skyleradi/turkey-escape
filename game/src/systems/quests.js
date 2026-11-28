@@ -102,7 +102,19 @@ export function createQuests(refs) {
     ],
   );
 
-  // 8 — The final escape. Any of the routes closes it.
+  // 9 — The kitchen. The last zone, and the only one with a fire in it.
+  quest(
+    'kitchen',
+    'Get past the kitchen',
+    'The cook is between you and the road. The oven is lit and the knives are sharp.',
+    () => flags.kitchenPassed,
+    [
+      { text: 'Reach the kitchen yard', done: () => flags.kitchenReached },
+      { text: 'Get past the oven without burning', done: () => flags.kitchenPassed },
+    ],
+  );
+
+  // 10 — The final escape. Any of the routes closes it.
   quest(
     'road',
     'Reach the road',

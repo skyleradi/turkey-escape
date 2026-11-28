@@ -14,7 +14,7 @@ const BEAK = 0xe0b46a;
 const LEG = 0xd8a15e;
 
 function featherMaterial(color, roughness = 0.86) {
-  return new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.04, flatShading: true });
+  return new THREE.MeshStandardMaterial({ color, roughness, metalness: 0.04 });
 }
 
 /** One tail feather: a tapered blade, rotated out to the fan angle. */
@@ -146,7 +146,7 @@ export function createTurkey() {
   neckHigh.castShadow = true;
   head.add(neckHigh);
 
-  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.115, 10, 8), new THREE.MeshStandardMaterial({ color: 0x8fa8bd, roughness: 0.55, flatShading: true }));
+  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.115, 10, 8), new THREE.MeshStandardMaterial({ color: 0x8fa8bd, roughness: 0.55 }));
   skull.scale.set(0.9, 1.0, 1.15);
   skull.position.set(0, 0.08, 0.02);
   skull.castShadow = true;

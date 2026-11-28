@@ -15,6 +15,7 @@ import { createCollision } from './world/collision.js';
 import { buildWorld } from './world/build-world.js';
 import { createTerrain } from './world/terrain.js';
 import { createSky } from './world/sky.js';
+import { createEnvironment } from './world/environment.js';
 import { ZONES, zoneAt, groundHeightAt, setBridgeDeck } from './world/zones.js';
 import { createRandom } from './world/random.js';
 import { createPlayer } from './actors/player.js';
@@ -28,6 +29,7 @@ import { createUI } from './ui/ui.js';
 import { createParticles } from './fx/particles.js';
 import { createAudio } from './fx/audio.js';
 import { createContactShadow } from './fx/contact-shadow.js';
+import { createKitchenHazards } from './systems/kitchen-hazards.js';
 
 const params = new URLSearchParams(window.location.search);
 const SEED = Number(params.get('seed') ?? 1) || 1;
@@ -46,6 +48,10 @@ const collision = createCollision();
 const random = createRandom(SEED);
 
 const sky = createSky(scene, random);
+// Image-based lighting, built from the same palette the dome paints: without it every metal in the
+// valley has nothing to reflect and renders black, and every rough surface loses the soft ambient
+// that makes it sit in the scene.
+const environment = createEnvironment(view.renderer, scene);
 const terrain = createTerrain(scene, random);
 const world = buildWorld(random, collision);
 scene.add(world.group);
@@ -57,6 +63,8 @@ const inventory = createInventory();
 const particles = createParticles(scene);
 const audio = createAudio();
 const contact = createContactShadow(scene, 0.62);
+// The kitchen's hazards: the oven's kill volume and the thrown carving knives.
+const kitchen = createKitchenHazards(scene, world.handles);
 
 // ---- Enemies
 const enemies = [];
@@ -101,7 +109,10 @@ for (const trap of traps) scene.add(trap.group);
 
 // ---- Interaction targets
 const messages = [];
-const flags = { trapsDisarmed: 0, distractionsUsed: 0, ruinsSearched: 0, tunnelFound: false, crossedByLog: false };
+const flags = {
+  trapsDisarmed: 0, distractionsUsed: 0, ruinsSearched: 0, tunnelFound: false, crossedByLog: false,
+  kitchenReached: false, kitchenPassed: false,
+};
 const handles = world.handles;
 
 const interaction = createInteraction({
@@ -547,6 +558,34 @@ function stepGame(dt) {
     }
   }
 
+  // ---- The kitchen: the oven's kill volume and the thrown carving knives
+  kitchen.update(dt, {
+    player,
+    time: game.time,
+    groundAt: groundHeightAt,
+    onOvenDamage: (amount, depth) => {
+      player.damageOverTime(amount, 'the oven');
+      // A deep burn throws feathers and light; a shallow one only smoulders.
+      if (depth > 0.45 && Math.random() < 0.22) {
+        particles.feathers(p.pos.x, p.pos.y + 0.7, p.pos.z, 3);
+      }
+      if (depth > 0.3) {
+        game.caughtBy = 'The oven';
+        if (Math.random() < 0.06) audio.play('hurt');
+      }
+    },
+    onKnifeHit: (damage, knife) => {
+      // A knife is a discrete hit, so it goes through the normal path with its invulnerability.
+      player.hurt(damage, 'a carving knife');
+      rig.shake(0.42);
+      audio.play('hurt');
+      particles.feathers(p.pos.x, p.pos.y + 0.7, p.pos.z, 7);
+      game.caughtBy = 'A carving knife';
+      if (!p.alive) finish(false, null, 'A carving knife');
+    },
+  });
+  if (kitchen.state.justThrew) audio.play('throw');
+
   // ---- Death, from any cause. The enemy callback is not the only way to lose.
   if (!p.alive && game.mode === 'playing') {
     finish(false, null, game.caughtBy ?? 'The valley');
@@ -609,6 +648,22 @@ function stepGame(dt) {
     finish(true, 'on foot across Route 9');
   }
   if (p.pos.z < -128 && !flags.tunnelFound) flags.tunnelFound = true;
+
+  // ---- The kitchen flags. Reaching the yard is an objective on its own; getting past the oven
+  // without being burned is the one that closes the quest. "Burned" means the heat actually took
+  // health: brushing past a cold stove is not an achievement.
+  if (handles.kitchenYard && !flags.kitchenReached) {
+    const d = Math.hypot(p.pos.x - handles.kitchenYard.x, p.pos.z - handles.kitchenYard.z);
+    if (d < 11) flags.kitchenReached = true;
+  }
+  if (flags.kitchenReached && !flags.kitchenPassed) {
+    // Past the yard going north, and not on fire while doing it.
+    const yard = handles.kitchenYard;
+    if (p.pos.z < yard.z - 6 && !kitchen.state.inOven && p.health > 0) {
+      flags.kitchenPassed = true;
+      ui.toast('Past the kitchen. The road is close.');
+    }
+  }
 }
 
 /** Where the active quest wants the player to go, for the compass. */
@@ -640,11 +695,14 @@ function startGame(fresh) {
   game.wasChasing = false;
   if (fresh) {
     inventory.clear();
+    kitchen.reset();
     flags.trapsDisarmed = 0;
     flags.distractionsUsed = 0;
     flags.ruinsSearched = 0;
     flags.tunnelFound = false;
     flags.huntersHandled = false;
+    flags.kitchenReached = false;
+    flags.kitchenPassed = false;
     for (const p of pickups) { p.taken = false; p.mesh.visible = true; }
     for (const trap of traps) trap.reset();
     for (const ruin of handles.ruins) ruin.searched = false;
@@ -808,6 +866,8 @@ function frame(now) {
 
   // Sky and sun follow the player so shadows stay in the frustum.
   sky.update(dt, player.state.pos, game.time, game.danger);
+  // The reflections follow the palette toward dusk, a few times a run rather than every frame.
+  environment.update(sky.dusk);
   terrain.update(dt, game.time);
   for (const pickup of pickups) {
     if (pickup.taken) continue;
@@ -837,11 +897,9 @@ function frame(now) {
 
   particles.update(dt);
 
-  if (view.quality.post) {
-    post.render(scene, camera, game.time);
-  } else {
-    view.render(scene);
-  }
+  // The post chain always runs: it owns the tone curve, so a frame looks the same at every quality
+  // tier. The tier decides which of the expensive passes (SSAO, bloom) feed it.
+  post.render(scene, camera, game.time, view.quality);
 }
 
 // ---- Boot
@@ -871,6 +929,7 @@ function boot() {
     grant: (id, n = 1) => inventory.add(id, n),
     throwDistraction,
     scene, camera, view, rig, sky, terrain, collision, interaction, audio, particles, ui,
+    post, environment, kitchen, THREE,
   };
 
   game.lastFrame = performance.now();

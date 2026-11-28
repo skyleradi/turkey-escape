@@ -25,9 +25,9 @@ export const ST = Object.freeze({
 function buildHumanoid(kind, colors) {
   const root = new THREE.Group();
   root.name = kind;
-  const skin = new THREE.MeshStandardMaterial({ color: colors.skin, roughness: 0.82, flatShading: true });
-  const cloth = new THREE.MeshStandardMaterial({ color: colors.cloth, roughness: 0.9, flatShading: true });
-  const hat = new THREE.MeshStandardMaterial({ color: colors.hat, roughness: 0.88, flatShading: true });
+  const skin = new THREE.MeshStandardMaterial({ color: colors.skin, roughness: 0.82 });
+  const cloth = new THREE.MeshStandardMaterial({ color: colors.cloth, roughness: 0.9 });
+  const hat = new THREE.MeshStandardMaterial({ color: colors.hat, roughness: 0.88 });
 
   const torso = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.72, 0.32), cloth);
   torso.position.y = 1.12;
@@ -65,7 +65,7 @@ function buildHumanoid(kind, colors) {
   for (const side of [-1, 1]) {
     const pivot = new THREE.Group();
     pivot.position.set(side * 0.14, 0.76, 0);
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.76, 0.18), new THREE.MeshStandardMaterial({ color: colors.trousers, roughness: 0.92, flatShading: true }));
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.76, 0.18), new THREE.MeshStandardMaterial({ color: colors.trousers, roughness: 0.92 }));
     leg.position.y = -0.38;
     leg.castShadow = true;
     pivot.add(leg);
@@ -109,8 +109,8 @@ function buildHumanoid(kind, colors) {
 function buildDog() {
   const root = new THREE.Group();
   root.name = 'dog';
-  const fur = new THREE.MeshStandardMaterial({ color: 0x5a4530, roughness: 0.94, flatShading: true });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x33261a, roughness: 0.94, flatShading: true });
+  const fur = new THREE.MeshStandardMaterial({ color: 0x5a4530, roughness: 0.94 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x33261a, roughness: 0.94 });
 
   const body = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, 0.86), fur);
   body.position.y = 0.56;

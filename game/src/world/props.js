@@ -4,7 +4,7 @@
 import * as THREE from '../../vendor/three.module.min.js';
 import { range, rangeInt } from './random.js';
 import { groundHeightAt, halfWidthAt } from './zones.js';
-import { barkTexture, plankTexture } from './textures.js';
+import { barkMaps, plankMaps, stoneMaps, metalMaps } from './textures.js';
 
 // A tiny deterministic RNG for the texture painters: the materials are module-level singletons, so
 // they cannot wait for the world's seed.
@@ -18,29 +18,39 @@ function textureRandom() {
   };
 }
 const TR = textureRandom();
-const BARK_MAP = barkTexture(TR);
-const PLANK_MAP = plankTexture(TR);
+const BARK = barkMaps(TR);
+const PLANK = plankMaps(TR);
+const STONE = stoneMaps(TR);
+const METAL = metalMaps(TR);
 
+// The material set. Every entry is a MeshStandardMaterial carrying the full map triple, because a
+// colour alone cannot tell the renderer how rough a surface is or which way its grain runs: without
+// a roughness map a plank and a steel hinge answer the sun identically, and the whole scene reads as
+// one material painted in different colours.
+//
+// `flatShading` is deliberately absent everywhere: it was on all of these before, which quantised
+// every normal to a facet and made the low-poly look a limitation rather than a choice. Smooth
+// normals plus a normal map give the same silhouette with real surface detail inside it.
 const MAT = {
-  bark: new THREE.MeshStandardMaterial({ color: 0x6a5040, roughness: 0.95, flatShading: true, map: BARK_MAP }),
-  barkLight: new THREE.MeshStandardMaterial({ color: 0x7a5c42, roughness: 0.95, flatShading: true, map: BARK_MAP }),
-  leafDark: new THREE.MeshStandardMaterial({ color: 0x2f4423, roughness: 0.92, flatShading: true }),
-  leafMid: new THREE.MeshStandardMaterial({ color: 0x40602c, roughness: 0.92, flatShading: true }),
-  leafAutumn: new THREE.MeshStandardMaterial({ color: 0x9b5a1e, roughness: 0.9, flatShading: true }),
-  leafGold: new THREE.MeshStandardMaterial({ color: 0xb87a24, roughness: 0.9, flatShading: true }),
-  bush: new THREE.MeshStandardMaterial({ color: 0x37502a, roughness: 0.94, flatShading: true }),
-  rock: new THREE.MeshStandardMaterial({ color: 0x6d6b63, roughness: 0.98, flatShading: true }),
-  wood: new THREE.MeshStandardMaterial({ color: 0xa8865a, roughness: 0.9, flatShading: true, map: PLANK_MAP }),
-  woodDark: new THREE.MeshStandardMaterial({ color: 0x5b452c, roughness: 0.93, flatShading: true }),
-  plank: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, map: PLANK_MAP }),
-  barnWall: new THREE.MeshStandardMaterial({ color: 0x8c3b2a, roughness: 0.86 }),
-  barnTrim: new THREE.MeshStandardMaterial({ color: 0xe8ded0, roughness: 0.8 }),
-  roof: new THREE.MeshStandardMaterial({ color: 0x40372f, roughness: 0.9 }),
-  metal: new THREE.MeshStandardMaterial({ color: 0x7c8288, roughness: 0.55, metalness: 0.55 }),
-  rust: new THREE.MeshStandardMaterial({ color: 0x7b4a2c, roughness: 0.85, metalness: 0.2 }),
-  concrete: new THREE.MeshStandardMaterial({ color: 0x8d8b82, roughness: 0.95 }),
-  canvas: new THREE.MeshStandardMaterial({ color: 0x6f6a4e, roughness: 0.92, side: THREE.DoubleSide }),
-  hay: new THREE.MeshStandardMaterial({ color: 0xb9984a, roughness: 0.94 }),
+  bark: new THREE.MeshStandardMaterial({ color: 0x6a5040, roughness: 0.95, metalness: 0, ...BARK }),
+  barkLight: new THREE.MeshStandardMaterial({ color: 0x7a5c42, roughness: 0.95, metalness: 0, ...BARK }),
+  leafDark: new THREE.MeshStandardMaterial({ color: 0x2f4423, roughness: 0.82, metalness: 0 }),
+  leafMid: new THREE.MeshStandardMaterial({ color: 0x40602c, roughness: 0.8, metalness: 0 }),
+  leafAutumn: new THREE.MeshStandardMaterial({ color: 0x9b5a1e, roughness: 0.78, metalness: 0 }),
+  leafGold: new THREE.MeshStandardMaterial({ color: 0xb87a24, roughness: 0.76, metalness: 0 }),
+  bush: new THREE.MeshStandardMaterial({ color: 0x37502a, roughness: 0.86, metalness: 0 }),
+  rock: new THREE.MeshStandardMaterial({ color: 0x6d6b63, roughness: 1, metalness: 0, ...STONE }),
+  wood: new THREE.MeshStandardMaterial({ color: 0xa8865a, roughness: 0.9, metalness: 0, ...PLANK }),
+  woodDark: new THREE.MeshStandardMaterial({ color: 0x5b452c, roughness: 0.93, metalness: 0, ...PLANK }),
+  plank: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, metalness: 0, ...PLANK }),
+  barnWall: new THREE.MeshStandardMaterial({ color: 0x8c3b2a, roughness: 0.84, metalness: 0, ...PLANK }),
+  barnTrim: new THREE.MeshStandardMaterial({ color: 0xe8ded0, roughness: 0.78, metalness: 0 }),
+  roof: new THREE.MeshStandardMaterial({ color: 0x40372f, roughness: 0.88, metalness: 0.05, ...STONE }),
+  metal: new THREE.MeshStandardMaterial({ color: 0x9aa2a8, roughness: 0.42, metalness: 0.82, ...METAL }),
+  rust: new THREE.MeshStandardMaterial({ color: 0x7b4a2c, roughness: 0.82, metalness: 0.28, ...METAL }),
+  concrete: new THREE.MeshStandardMaterial({ color: 0x8d8b82, roughness: 0.95, metalness: 0, ...STONE }),
+  canvas: new THREE.MeshStandardMaterial({ color: 0x6f6a4e, roughness: 0.9, metalness: 0, side: THREE.DoubleSide }),
+  hay: new THREE.MeshStandardMaterial({ color: 0xb9984a, roughness: 0.96, metalness: 0 }),
 };
 
 function mesh(geometry, material, x, y, z, castShadow = true) {
@@ -417,7 +427,7 @@ export function buildRuin(random, collision, x, z) {
   const w = range(random, 5.5, 7.5);
   const d = range(random, 5, 6.5);
   const h = range(random, 2.4, 3.6);
-  const wallMat = new THREE.MeshStandardMaterial({ color: 0x8a8272, roughness: 0.97, flatShading: true });
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0x8a8272, roughness: 0.97 });
   const sides = [
     [x, z - d / 2, w, 0.3, h],
     [x - w / 2, z, 0.3, d, h * 0.72],

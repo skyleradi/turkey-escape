@@ -1,8 +1,14 @@
-// Procedural textures, painted into a canvas at load and handed to three.js as a CanvasTexture.
+// Procedural PBR textures, painted into a canvas at load and handed to three.js.
 //
-// The game ships no image files: every surface here is generated from the seeded random the world is
-// built with, so a seed always paints the same valley. Ground and water are per-pixel fields; bark,
-// planks and sky are drawn with canvas calls, which is cheaper than a pixel loop for what they need.
+// Every surface here is generated from the seeded random the world is built with, so a seed always
+// paints the same valley. Each painter returns a *set* of maps rather than one colour image: an
+// albedo, a tangent-space normal derived from a height field, and a roughness map. That triple is
+// what separates a surface that catches the sun like grass from one that catches it like painted
+// cardboard — a flat colour under a directional light reads as a flat plane no matter how many
+// polygons it has, because there is no per-texel variation in how the light leaves the surface.
+//
+// The height field is the single source of truth: albedo is painted on top of it, the normal map is
+// its gradient, and roughness is its inverse. Nothing can disagree with anything else.
 import * as THREE from '../../vendor/three.module.min.js';
 
 /**
@@ -14,7 +20,6 @@ function latticeNoise(period, random) {
   for (let i = 0; i < grid.length; i += 1) grid[i] = random();
 
   const at = (ix, iy) => grid[((iy % period) + period) % period * period + (((ix % period) + period) % period)];
-  // Smoothstep, so the field has no visible lattice edges.
   const ease = (t) => t * t * (3 - 2 * t);
 
   return (x, y) => {
@@ -50,144 +55,370 @@ function surface(size) {
 }
 
 /** Wrap and colour-space a canvas as a repeating three.js texture. */
-function asTexture(canvas, repeatX, repeatY) {
+function asTexture(canvas, repeatX, repeatY, srgb = true) {
   const texture = new THREE.CanvasTexture(canvas);
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
   texture.repeat.set(repeatX, repeatY);
-  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   return texture;
 }
 
 /**
- * Pasture: four octaves of noise give the patchiness of grazed grass, and a scatter of dry patches
- * and stones painted over the top keeps it from reading as a single flat green at close range.
+ * Turn a height field into a tangent-space normal map.
+ *
+ * The gradient is taken with a Sobel-ish central difference and scaled by `strength`, which is the
+ * only knob that matters: too low and the surface stays flat, too high and every texel looks like a
+ * pebble. The green channel is flipped because three.js samples normal maps with +Y up the image,
+ * while canvas rows run down.
  */
-export function groundTexture(random, size = 512) {
+function normalFromHeight(height, size, strength = 2.0) {
   const { canvas, ctx } = surface(size);
   const field = ctx.createImageData(size, size);
-  const octaves = [
-    latticeNoise(4, random),
-    latticeNoise(8, random),
-    latticeNoise(16, random),
-    latticeNoise(32, random),
-  ];
+  const at = (x, y) => height[((y + size) % size) * size + ((x + size) % size)];
 
   for (let y = 0; y < size; y += 1) {
     for (let x = 0; x < size; x += 1) {
-      const n = layered(octaves, (x / size) * 4, (y / size) * 4);
-      // Push the midtones apart so the field reads as patches rather than a smooth gradient.
-      const patch = Math.min(1, Math.max(0, (n - 0.35) * 2.4));
-      const grit = (random() - 0.5) * 16;
+      const dx = (at(x + 1, y) - at(x - 1, y)) * strength;
+      const dy = (at(x, y + 1) - at(x, y - 1)) * strength;
+      // The surface normal of a height field is (-dH/dx, -dH/dy, 1), normalised and remapped to
+      // the 0..1 range a texture channel holds.
+      const len = Math.hypot(dx, dy, 1);
       const i = (y * size + x) * 4;
-      field.data[i] = Math.min(255, Math.max(0, 96 + patch * 46 + grit));
-      field.data[i + 1] = Math.min(255, Math.max(0, 112 + patch * 34 + grit));
-      field.data[i + 2] = Math.min(255, Math.max(0, 62 + patch * 22 + grit * 0.7));
+      field.data[i] = Math.round(((-dx / len) * 0.5 + 0.5) * 255);
+      field.data[i + 1] = Math.round(((-dy / len) * 0.5 + 0.5) * 255);
+      field.data[i + 2] = Math.round(((1 / len) * 0.5 + 0.5) * 255);
       field.data[i + 3] = 255;
     }
   }
   ctx.putImageData(field, 0, 0);
+  return canvas;
+}
 
-  // Dry patches and a few stones, painted rather than noised, so they have edges.
-  for (let i = 0; i < 90; i += 1) {
+/** A roughness map from a scalar field: 0 is a mirror, 1 is chalk. */
+function roughnessFromField(rough, size) {
+  const { canvas, ctx } = surface(size);
+  const field = ctx.createImageData(size, size);
+  for (let i = 0; i < size * size; i += 1) {
+    const v = Math.round(Math.min(1, Math.max(0, rough[i])) * 255);
+    field.data[i * 4] = v;
+    field.data[i * 4 + 1] = v;
+    field.data[i * 4 + 2] = v;
+    field.data[i * 4 + 3] = 255;
+  }
+  ctx.putImageData(field, 0, 0);
+  return canvas;
+}
+
+/**
+ * Pasture. Four octaves give the patchiness of grazed grass; the height field adds the nap of
+ * individual blades so the sun catches the field at a grazing angle instead of sliding over it.
+ */
+export function groundMaps(random, size = 512) {
+  const octaves = [
+    latticeNoise(4, random), latticeNoise(8, random),
+    latticeNoise(16, random), latticeNoise(32, random), latticeNoise(64, random),
+  ];
+  const height = new Float32Array(size * size);
+  const rough = new Float32Array(size * size);
+  const { canvas, ctx } = surface(size);
+  const field = ctx.createImageData(size, size);
+
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const u = (x / size) * 4;
+      const v = (y / size) * 4;
+      const n = layered(octaves, u, v);
+      // A second, much finer field is the blade nap: it only shows in the normal map.
+      const nap = layered(octaves, u * 9, v * 9);
+      const patch = Math.min(1, Math.max(0, (n - 0.35) * 2.4));
+      const grit = (random() - 0.5) * 14;
+      const i = y * size + x;
+      height[i] = n * 0.55 + nap * 0.45;
+      rough[i] = 0.72 + patch * 0.16 + (nap - 0.5) * 0.1;
+      field.data[i * 4] = Math.min(255, Math.max(0, 84 + patch * 52 + grit));
+      field.data[i * 4 + 1] = Math.min(255, Math.max(0, 102 + patch * 40 + grit));
+      field.data[i * 4 + 2] = Math.min(255, Math.max(0, 54 + patch * 24 + grit * 0.7));
+      field.data[i * 4 + 3] = 255;
+    }
+  }
+  ctx.putImageData(field, 0, 0);
+
+  // Dry patches, painted rather than noised, so they have edges a player can read as ground.
+  for (let i = 0; i < 110; i += 1) {
     const x = random() * size;
     const y = random() * size;
-    const r = 3 + random() * 16;
-    ctx.fillStyle = `rgba(${150 + random() * 40 | 0}, ${132 + random() * 30 | 0}, ${86 + random() * 26 | 0}, ${0.06 + random() * 0.12})`;
+    const r = 3 + random() * 18;
+    ctx.fillStyle = `rgba(${150 + random() * 40 | 0}, ${132 + random() * 30 | 0}, ${86 + random() * 26 | 0}, ${0.05 + random() * 0.11})`;
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();
   }
+  // A scatter of clover and dead leaf, which is what a real field has in it.
+  for (let i = 0; i < 220; i += 1) {
+    const x = random() * size;
+    const y = random() * size;
+    const r = 0.8 + random() * 2.2;
+    const warm = random() > 0.55;
+    ctx.fillStyle = warm
+      ? `rgba(${128 + random() * 50 | 0}, ${86 + random() * 30 | 0}, ${34 + random() * 20 | 0}, ${0.18 + random() * 0.3})`
+      : `rgba(${58 + random() * 30 | 0}, ${84 + random() * 34 | 0}, ${40 + random() * 20 | 0}, ${0.16 + random() * 0.28})`;
+    ctx.beginPath();
+    ctx.ellipse(x, y, r, r * (0.5 + random() * 0.7), random() * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
-  const texture = asTexture(canvas, 48, 48);
-  texture.anisotropy = 4;
-  return texture;
+  const map = asTexture(canvas, 46, 46);
+  map.anisotropy = 8;
+  return {
+    map,
+    normalMap: asTexture(normalFromHeight(height, size, 3.2), 46, 46, false),
+    roughnessMap: asTexture(roughnessFromField(rough, size), 46, 46, false),
+  };
 }
 
-/** Bark: vertical streaks in two tones, light and dark, which is all a trunk needs at this scale. */
-export function barkTexture(random, size = 128) {
+/** Bark: vertical ridges cut into the height field, so the trunk has real relief under the sun. */
+export function barkMaps(random, size = 256) {
+  const height = new Float32Array(size * size);
+  const rough = new Float32Array(size * size);
   const { canvas, ctx } = surface(size);
   ctx.fillStyle = '#4a3626';
   ctx.fillRect(0, 0, size, size);
 
-  for (let i = 0; i < 220; i += 1) {
-    const x = random() * size;
-    const w = 0.6 + random() * 2.4;
-    ctx.fillStyle = random() > 0.5
-      ? `rgba(${110 + random() * 40 | 0}, ${84 + random() * 30 | 0}, ${56 + random() * 22 | 0}, ${0.2 + random() * 0.3})`
-      : `rgba(${34 + random() * 20 | 0}, ${24 + random() * 16 | 0}, ${16 + random() * 12 | 0}, ${0.2 + random() * 0.35})`;
-    ctx.fillRect(x, 0, w, size);
+  // The ridges: long vertical strokes, each a raised band in the height field.
+  const ridges = [];
+  for (let i = 0; i < 90; i += 1) {
+    ridges.push({ x: random() * size, w: 1.2 + random() * 5, h: 0.3 + random() * 0.7, shade: random() });
+  }
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      let v = 0.35;
+      for (const r of ridges) {
+        // Wrap horizontally so the texture tiles.
+        let d = Math.abs(x - r.x);
+        if (d > size / 2) d = size - d;
+        if (d < r.w) v = Math.max(v, r.h * (1 - d / r.w) + 0.2);
+      }
+      // A fine grain over the ridges.
+      v += (random() - 0.5) * 0.06;
+      height[y * size + x] = v;
+      rough[y * size + x] = 0.9 - v * 0.12;
+    }
   }
 
-  return asTexture(canvas, 2, 3);
+  for (const r of ridges) {
+    ctx.fillStyle = r.shade > 0.5
+      ? `rgba(${112 + r.shade * 40 | 0}, ${86 + r.shade * 28 | 0}, ${58 + r.shade * 20 | 0}, 0.5)`
+      : `rgba(${32 + r.shade * 20 | 0}, ${22 + r.shade * 16 | 0}, ${14 + r.shade * 12 | 0}, 0.6)`;
+    ctx.fillRect(r.x, 0, r.w, size);
+  }
+  // Knots and cracks: dark, short, and irregular.
+  for (let i = 0; i < 14; i += 1) {
+    const x = random() * size;
+    const y = random() * size;
+    ctx.strokeStyle = `rgba(24, 16, 10, ${0.5 + random() * 0.4})`;
+    ctx.lineWidth = 0.8 + random() * 1.6;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + (random() - 0.5) * 6, y + 12 + random() * 40);
+    ctx.stroke();
+  }
+
+  return {
+    map: asTexture(canvas, 2, 3),
+    normalMap: asTexture(normalFromHeight(height, size, 3.6), 2, 3, false),
+    roughnessMap: asTexture(roughnessFromField(rough, size), 2, 3, false),
+  };
 }
 
-/** Planks: five boards, each a slightly different shade, with grain and a shadow line between. */
-export function plankTexture(random, size = 128) {
+/** Planks: five boards with a shadow line between and grain cut into the height field. */
+export function plankMaps(random, size = 256) {
+  const height = new Float32Array(size * size);
+  const rough = new Float32Array(size * size);
   const { canvas, ctx } = surface(size);
   ctx.fillStyle = '#9c7a4e';
   ctx.fillRect(0, 0, size, size);
 
   const boards = 5;
-  const height = size / boards;
+  const boardH = size / boards;
   for (let b = 0; b < boards; b += 1) {
-    const y = b * height;
-    const shade = 0.86 + random() * 0.28;
-    ctx.fillStyle = `rgb(${Math.min(255, 156 * shade) | 0}, ${Math.min(255, 122 * shade) | 0}, ${Math.min(255, 78 * shade) | 0})`;
-    ctx.fillRect(0, y + 1, size, height - 2);
+    const y0 = b * boardH;
+    const shade = 0.84 + random() * 0.3;
+    ctx.fillStyle = `rgb(${Math.min(255, 154 * shade) | 0}, ${Math.min(255, 120 * shade) | 0}, ${Math.min(255, 76 * shade) | 0})`;
+    ctx.fillRect(0, y0 + 1, size, boardH - 2);
 
-    // Grain: a few long curves per board, not straight lines.
-    for (let i = 0; i < 16; i += 1) {
-      const gy = y + 2 + random() * (height - 4);
-      ctx.strokeStyle = `rgba(90, 66, 40, ${0.08 + random() * 0.14})`;
-      ctx.lineWidth = 0.7;
+    for (let y = Math.floor(y0); y < y0 + boardH; y += 1) {
+      for (let x = 0; x < size; x += 1) {
+        // Grain: a slow wave along the board, plus fine fibre.
+        const g = Math.sin((x / size) * Math.PI * 6 + b * 2.1 + Math.sin(y * 0.4) * 0.6) * 0.5 + 0.5;
+        const fibre = random() * 0.25;
+        const i = y * size + x;
+        height[i] = 0.5 + g * 0.16 - fibre * 0.1;
+        rough[i] = 0.82 + g * 0.1;
+      }
+    }
+
+    for (let i = 0; i < 18; i += 1) {
+      const gy = y0 + 2 + random() * (boardH - 4);
+      ctx.strokeStyle = `rgba(88, 64, 38, ${0.07 + random() * 0.15})`;
+      ctx.lineWidth = 0.6 + random() * 0.8;
       ctx.beginPath();
       ctx.moveTo(0, gy);
-      ctx.bezierCurveTo(size * 0.3, gy + (random() - 0.5) * 3, size * 0.7, gy + (random() - 0.5) * 3, size, gy);
+      ctx.bezierCurveTo(size * 0.3, gy + (random() - 0.5) * 4, size * 0.7, gy + (random() - 0.5) * 4, size, gy);
       ctx.stroke();
     }
 
-    ctx.fillStyle = 'rgba(40, 28, 16, 0.5)';
-    ctx.fillRect(0, y, size, 1.4);
+    // The gap between boards is a real groove, not a painted line.
+    ctx.fillStyle = 'rgba(34, 22, 12, 0.72)';
+    ctx.fillRect(0, y0, size, 1.6);
+    for (let x = 0; x < size; x += 1) {
+      height[Math.floor(y0) * size + x] = 0.12;
+      height[(Math.floor(y0) + 1) * size + x] = 0.2;
+    }
+  }
+  // Nail heads, each a small dome in the height field.
+  for (let b = 0; b < boards; b += 1) {
+    for (const nx of [size * 0.12, size * 0.88]) {
+      const ny = b * boardH + boardH * 0.5;
+      ctx.fillStyle = 'rgba(58, 46, 34, 0.85)';
+      ctx.beginPath();
+      ctx.arc(nx, ny, 2.1, 0, Math.PI * 2);
+      ctx.fill();
+      for (let dy = -3; dy <= 3; dy += 1) {
+        for (let dx = -3; dx <= 3; dx += 1) {
+          const d = Math.hypot(dx, dy);
+          if (d > 3) continue;
+          const px = Math.round(nx + dx);
+          const py = Math.round(ny + dy);
+          if (px < 0 || py < 0 || px >= size || py >= size) continue;
+          height[py * size + px] = 0.62 + (1 - d / 3) * 0.3;
+          rough[py * size + px] = 0.42;
+        }
+      }
+    }
   }
 
-  return asTexture(canvas, 1, 1);
+  return {
+    map: asTexture(canvas, 1, 1),
+    normalMap: asTexture(normalFromHeight(height, size, 3.0), 1, 1, false),
+    roughnessMap: asTexture(roughnessFromField(rough, size), 1, 1, false),
+  };
 }
 
-/**
- * Water: a ripple normal map rather than a colour map, so the river catches the sun without a
- * custom shader. The blue channel is held high, which is what a tangent-space normal wants.
- */
-export function waterTexture(random, size = 256) {
+/** Stone: chipped, pitted, with lichen in the hollows. */
+export function stoneMaps(random, size = 256) {
+  const octaves = [latticeNoise(6, random), latticeNoise(12, random), latticeNoise(24, random), latticeNoise(48, random)];
+  const height = new Float32Array(size * size);
+  const rough = new Float32Array(size * size);
   const { canvas, ctx } = surface(size);
   const field = ctx.createImageData(size, size);
-  const octaves = [
-    latticeNoise(4, random),
-    latticeNoise(8, random),
-    latticeNoise(16, random),
-  ];
 
   for (let y = 0; y < size; y += 1) {
     for (let x = 0; x < size; x += 1) {
-      const u = (x / size) * 3;
-      const v = (y / size) * 3;
-      const here = layered(octaves, u, v);
-      // The slope of the field is the normal: sample a step away in each axis.
-      const dx = layered(octaves, u + 0.02, v) - here;
-      const dy = layered(octaves, u, v + 0.02) - here;
-      const i = (y * size + x) * 4;
-      field.data[i] = Math.min(255, Math.max(0, 128 + dx * 900));
-      field.data[i + 1] = Math.min(255, Math.max(0, 128 + dy * 900));
-      field.data[i + 2] = 235;
-      field.data[i + 3] = 255;
+      const u = (x / size) * 5;
+      const v = (y / size) * 5;
+      const n = layered(octaves, u, v);
+      const i = y * size + x;
+      height[i] = n;
+      rough[i] = 0.82 + n * 0.14;
+      const g = 96 + n * 74;
+      field.data[i * 4] = Math.min(255, g * 1.02);
+      field.data[i * 4 + 1] = Math.min(255, g);
+      field.data[i * 4 + 2] = Math.min(255, g * 0.93);
+      field.data[i * 4 + 3] = 255;
     }
   }
   ctx.putImageData(field, 0, 0);
 
-  const texture = new THREE.CanvasTexture(canvas);
+  // Lichen: a cold green-grey crust in the low spots.
+  for (let i = 0; i < 60; i += 1) {
+    const x = random() * size;
+    const y = random() * size;
+    const r = 2 + random() * 9;
+    ctx.fillStyle = `rgba(${96 + random() * 40 | 0}, ${108 + random() * 34 | 0}, ${72 + random() * 28 | 0}, ${0.1 + random() * 0.22})`;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Pits: small dark holes with a raised lip, which is what sells stone at close range.
+  for (let i = 0; i < 130; i += 1) {
+    const x = random() * size;
+    const y = random() * size;
+    const r = 0.7 + random() * 2.4;
+    ctx.fillStyle = `rgba(52, 50, 46, ${0.3 + random() * 0.4})`;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    for (let dy = -3; dy <= 3; dy += 1) {
+      for (let dx = -3; dx <= 3; dx += 1) {
+        const d = Math.hypot(dx, dy);
+        if (d > 3) continue;
+        const px = Math.round(x + dx);
+        const py = Math.round(y + dy);
+        if (px < 0 || py < 0 || px >= size || py >= size) continue;
+        height[py * size + px] -= (1 - d / 3) * 0.22;
+      }
+    }
+  }
+
+  return {
+    map: asTexture(canvas, 1, 1),
+    normalMap: asTexture(normalFromHeight(height, size, 3.4), 1, 1, false),
+    roughnessMap: asTexture(roughnessFromField(rough, size), 1, 1, false),
+  };
+}
+
+/** Rusted metal: pitting, scale, and the dull orange bloom of oxidation. */
+export function metalMaps(random, size = 256) {
+  const octaves = [latticeNoise(8, random), latticeNoise(16, random), latticeNoise(32, random)];
+  const height = new Float32Array(size * size);
+  const rough = new Float32Array(size * size);
+  const { canvas, ctx } = surface(size);
+  const field = ctx.createImageData(size, size);
+
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const n = layered(octaves, (x / size) * 6, (y / size) * 6);
+      const i = y * size + x;
+      height[i] = n;
+      // Rust is rough where the metal is smooth: the two materials interleave.
+      const rust = Math.min(1, Math.max(0, (n - 0.42) * 3.2));
+      rough[i] = 0.3 + rust * 0.62;
+      field.data[i * 4] = Math.min(255, 118 + rust * 74);
+      field.data[i * 4 + 1] = Math.min(255, 120 + rust * 24);
+      field.data[i * 4 + 2] = Math.min(255, 124 - rust * 46);
+      field.data[i * 4 + 3] = 255;
+    }
+  }
+  ctx.putImageData(field, 0, 0);
+
+  return {
+    map: asTexture(canvas, 2, 2),
+    normalMap: asTexture(normalFromHeight(height, size, 2.2), 2, 2, false),
+    roughnessMap: asTexture(roughnessFromField(rough, size), 2, 2, false),
+  };
+}
+
+/**
+ * Water: a ripple normal map rather than a colour map, so the river catches the sun without a
+ * custom shader. Two directions of travel are baked in so the surface never looks frozen.
+ */
+export function waterTexture(random, size = 256) {
+  const octaves = [latticeNoise(4, random), latticeNoise(8, random), latticeNoise(16, random), latticeNoise(32, random)];
+  const height = new Float32Array(size * size);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const u = (x / size) * 3;
+      const v = (y / size) * 3;
+      // Stretch the field along X so the ripples read as current, not as a pond.
+      height[y * size + x] = layered(octaves, u * 0.6, v * 1.7);
+    }
+  }
+  const texture = new THREE.CanvasTexture(normalFromHeight(height, size, 2.6));
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
   texture.repeat.set(6, 3);
+  texture.colorSpace = THREE.NoColorSpace;
   return texture;
 }
 
@@ -207,3 +438,8 @@ export function skyTexture(size = 256) {
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
 }
+
+/** Back-compat: the old single-map painters, for callers that only want an albedo. */
+export function groundTexture(random, size = 512) { return groundMaps(random, size).map; }
+export function barkTexture(random, size = 128) { return barkMaps(random, size).map; }
+export function plankTexture(random, size = 128) { return plankMaps(random, size).map; }

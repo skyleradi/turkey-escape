@@ -234,6 +234,22 @@ export function createAudio() {
       hiss({ dur: 0.1, gain: 0.2, freq: 2400, q: 2.4 });
       tone({ freq: 900, endFreq: 200, type: 'square', dur: 0.16, gain: 0.14 });
     },
+    // A blade leaving a hand: a short airy whoosh with a metallic edge on the front of it.
+    throw: () => {
+      hiss({ dur: 0.26, gain: 0.13, freq: 900, sweepTo: 2600, q: 1.1, send: 0.28 });
+      tone({ freq: 1500, endFreq: 620, type: 'triangle', dur: 0.12, gain: 0.055, send: 0.2 });
+    },
+    // Steel into wood: a hard transient and a short ring.
+    stick: () => {
+      hiss({ dur: 0.05, gain: 0.16, freq: 3200, q: 3.0 });
+      tone({ freq: 620, endFreq: 240, type: 'square', dur: 0.1, gain: 0.09 });
+      tone({ freq: 1900, endFreq: 1400, type: 'sine', dur: 0.22, gain: 0.04, send: 0.3 });
+    },
+    // The oven: a low roar that rises with the heat.
+    oven: () => {
+      hiss({ dur: 0.9, gain: 0.07, freq: 260, sweepTo: 700, q: 0.7, send: 0.4 });
+      tone({ freq: 70, endFreq: 96, type: 'sawtooth', dur: 0.7, gain: 0.05, send: 0.3 });
+    },
 
     // Two barks, the second a beat behind: one alone reads as a click.
     bark: (pan) => {

@@ -53,6 +53,27 @@ export function createPlayer(spawn) {
     return cause;
   }
 
+  /**
+   * Damage that ignores the invulnerability window.
+   *
+   * A hit from a farmer is a discrete event and the cooldown is what makes a chase survivable: two
+   * farmers cannot both land a blow on the same frame. Heat is not a discrete event. Standing in an
+   * oven applies damage every frame, and routing it through `hurt` would mean the bird takes one
+   * tick of damage, becomes immune for 0.85 s, and can stand in the fire indefinitely. This is the
+   * path for a hazard that is continuously present.
+   */
+  function damageOverTime(amount, cause) {
+    if (!state.alive) return false;
+    state.health = Math.max(0, state.health - amount);
+    state.flinch = Math.min(1, state.flinch + amount * 0.05);
+    state.regenTimer = SURVIVAL.regenDelay;
+    if (state.health <= 0) {
+      state.alive = false;
+      state.caught = true;
+    }
+    return cause;
+  }
+
   function heal(amount) {
     state.health = Math.min(SURVIVAL.maxHealth, state.health + amount);
   }
@@ -258,6 +279,7 @@ export function createPlayer(spawn) {
     update,
     animate,
     hurt,
+    damageOverTime,
     heal,
     eat,
     respawn,

@@ -24,7 +24,7 @@ const LOOK = {
 export function createPickup(id, x, z, amount = 1, yOverride = null) {
   const group = new THREE.Group();
   const look = LOOK[id] ?? LOOK.stone;
-  const material = new THREE.MeshStandardMaterial({ color: look.color, roughness: 0.7, flatShading: true, emissive: new THREE.Color(look.color).multiplyScalar(0.16) });
+  const material = new THREE.MeshStandardMaterial({ color: look.color, roughness: 0.7, emissive: new THREE.Color(look.color).multiplyScalar(0.16) });
   const mesh = new THREE.Mesh(look.geometry(), material);
   const y = yOverride ?? groundHeightAt(x, z) + 0.52;
   mesh.position.y = 0.24;

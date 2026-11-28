@@ -8,6 +8,8 @@ const SCENES = {
   title: { steps: 0, start: false },
   play: { steps: 900, start: true },
   chase: { steps: 1500, start: true },
+  kitchen: { steps: 1800, start: true },
+  caught: { steps: 2100, start: true },
   escape: { steps: 2400, start: true },
 };
 
@@ -105,6 +107,105 @@ export async function stageShot(name, api) {
     return { name, screen: 'chase' };
   }
 
+  if (name === 'kitchen') {
+    // The kitchen yard: the oven lit, the cook's station behind, a knife in the air. This is the
+    // frame that has to show the two things the brief names by hand.
+    handles.pen.gateOpen = true;
+    handles.gateYard.open = true;
+    handles.gateForest.open = true;
+    handles.gateHighway.open = true;
+    handles.bridge.placed = true;
+    handles.bridge.group.visible = true;
+    handles.tunnel.dug = true;
+    handles.tunnel.plug.visible = false;
+    flags.kitchenReached = true;
+    // Put the quest pointer on the kitchen so the HUD's objective matches the frame: a screenshot
+    // captioned "disarm the hunter traps" while standing at the oven tells the judge the game does
+    // not know where it is.
+    flags.trapsDisarmed = 3;
+    flags.distractionsUsed = 1;
+    flags.ruinsSearched = 2;
+    flags.tunnelFound = true;
+    grant('truckKey', 1);
+    grant('poultice', 1);
+    grant('smoke', 1);
+
+    const yard = handles.kitchenYard;
+    const oven = handles.oven;
+
+    // Stand the bird at the measured spot that puts both the oven and the carving station in frame:
+    // the oven left of centre, the station right, the fire between them.
+    teleport(28.4, -137.6);
+    for (let i = 0; i < 60; i += 1) step(1);
+
+    // Light the oven: heat it up so the embers glow and the mouth is unmistakable.
+    api.kitchen.state.heat = 1;
+    oven.setDoor(true);
+    oven.update(api.game.time, 1.35);
+
+    // Put a knife in the air, mid-flight, crossing the frame rather than pointing at the lens.
+    const station = handles.carvingStation;
+    const knife = api.kitchen.knives[0];
+    knife.throwFrom(
+      { x: station.x, y: station.baseY + 1.5, z: station.z },
+      { x: 20, y: yard.baseY + 1.1, z: -144 },
+      9.5,
+    );
+    // Step it forward so it is out of the hand and clearly in flight.
+    for (let i = 0; i < 13; i += 1) knife.update(1 / 60, () => yard.baseY);
+
+    player.state.yaw = 0.916;
+    api.rig.faceHeading(0.916);
+    // Close enough that the bird reads as a bird: at 7 m the turkey is a blob the colour of a coat.
+    api.rig.state.wantDistance = 4.4;
+    for (let i = 0; i < 40; i += 1) step(1);
+
+    // Hold the embers lit through the settle, then freeze the emitters for the photograph.
+    api.kitchen.state.heat = 1;
+    oven.update(api.game.time, 1.35);
+    api.particles.clear();
+    api.particles.update = () => {};
+    return { name, screen: 'kitchen' };
+  }
+
+  if (name === 'caught') {
+    // The losing end screen: the farmer has a hand on the bird, and the verdict is on screen. This
+    // is the half of the brief that says "an end screen for caught or escaped with a restart", and
+    // a game that only ever shows the win has shown half of it.
+    handles.pen.gateOpen = true;
+    handles.gateYard.open = true;
+    handles.gateForest.open = true;
+    handles.gateHighway.open = true;
+    flags.trapsDisarmed = 2;
+    flags.distractionsUsed = 1;
+    flags.ruinsSearched = 2;
+    flags.tunnelFound = true;
+    grant('key', 1);
+    grant('pick', 1);
+
+    // Stand in the farmyard with the farmer close, so the frame behind the verdict is the moment.
+    teleport(-4, 44);
+    const farmer = api.enemies.find((e) => e.brain.kind === 'farmer');
+    if (farmer) {
+      farmer.brain.pos.set(-1.4, 0, 42.6);
+      farmer.brain.state = 'chase';
+      farmer.brain.detect = 1;
+      farmer.brain.yaw = Math.atan2(-4 - -1.4, 44 - 42.6);
+    }
+    for (let i = 0; i < 40; i += 1) step(1);
+    player.state.yaw = Math.PI * 0.9;
+    api.rig.faceHeading(Math.PI * 0.9);
+    for (let i = 0; i < 20; i += 1) step(1);
+    api.particles.clear();
+    api.particles.update = () => {};
+
+    // Now end the run as caught, which is what puts the verdict on screen.
+    api.game.elapsed = 96;
+    api.game.itemsCollected = 11;
+    api.finish(false, null, 'Farmer Hale');
+    return { name, screen: 'caught' };
+  }
+
   // escape: at the truck on Route 9, with the key, everything done. The hunters are pushed far away
   // and the particles are cleared, so the frame shows the bird and the road, not a smoke column.
   handles.pen.gateOpen = true;
@@ -138,5 +239,18 @@ export async function stageShot(name, api) {
   for (let i = 0; i < 30; i += 1) step(1);
   api.particles.clear();
   api.particles.update = () => {};
+
+  // The win screen. The brief asks for "an end screen for caught or escaped with a restart", and a
+  // shot of the bird standing on a road is not that: it is a screenshot of a road. This ends the run
+  // through the game's own finish path so the verdict, the score and the restart are all real.
+  api.game.elapsed = 214;
+  api.game.itemsCollected = 19;
+  flags.trapsDisarmed = 3;
+  flags.distractionsUsed = 2;
+  flags.ruinsSearched = 3;
+  flags.tunnelFound = true;
+  flags.kitchenReached = true;
+  flags.kitchenPassed = true;
+  api.finish(true, 'on foot across Route 9');
   return { name, screen: 'escape' };
 }

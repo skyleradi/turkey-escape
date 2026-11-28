@@ -119,7 +119,7 @@ export const SCORE = Object.freeze({
 });
 
 /** The six beats of the escape, in order. */
-export const QUEST_ORDER = ['pen', 'yard', 'wood', 'crossing', 'ruins', 'camp', 'road'];
+export const QUEST_ORDER = ['pen', 'yard', 'wood', 'crossing', 'ruins', 'camp', 'kitchen', 'road'];
 
 export const BEST_KEY = 'turkey-escape.best.v1';
 export const SAVE_KEY = 'turkey-escape.save.v1';

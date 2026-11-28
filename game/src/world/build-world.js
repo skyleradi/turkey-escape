@@ -9,6 +9,7 @@ import {
   makeHayBale, buildFence, buildBuilding, buildPen, buildTractor, buildTruck, buildBridge,
   buildRuin, buildTent, buildWatchtower, buildCampfire, buildSign, buildMailbox, mesh,
 } from './props.js';
+import { buildOven, buildCarvingStation, buildKitchenYard, buildCarvingKnife } from './kitchen.js';
 
 /** Build the whole world. Returns { group, handles, colliders }. */
 export function buildWorld(random, collision) {
@@ -26,6 +27,9 @@ export function buildWorld(random, collision) {
     campfire: null,
     truckHighway: null,
     truckCamp: null,
+    oven: null,
+    carvingStation: null,
+    kitchenYard: null,
     gateYard: null,
     gateForest: null,
     gateHighway: null,
@@ -200,7 +204,7 @@ export function buildWorld(random, collision) {
   // The mill: a stone building on the west bank with a wheel.
   const mill = buildBuilding(collision, {
     x: -22, z: -32, width: 8, depth: 7, height: 3.6,
-    wallMaterial: new THREE.MeshStandardMaterial({ color: 0x77736a, roughness: 0.96, flatShading: true }),
+    wallMaterial: new THREE.MeshStandardMaterial({ color: 0x77736a, roughness: 0.96 }),
     trimMaterial: MAT.woodDark, doorSide: '+z', doorWidth: 1.6, tag: 'mill',
   });
   add(mill.group);
@@ -318,6 +322,27 @@ export function buildWorld(random, collision) {
   handles.truckCamp = { group: campTruck, x: 16, z: -118 };
 
   // ---------------------------------------------------------------- HIGHWAY (z -166..-128)
+  //
+  // The last thing between the bird and the road. The brief asks for the oven and the carving knife
+  // by name, so they are not dressing: the oven mouth is a hazard and the knives are thrown.
+  //
+  // The yard sits at z = -144, which is inside the highway zone but *before* the finish line at
+  // z = -152. That matters: a kitchen placed past the line would be a kitchen the player wins by
+  // standing in, and the oven would never get to burn anyone.
+  const kitchenYard = buildKitchenYard(collision, 22, -144);
+  add(kitchenYard.group);
+  handles.kitchenYard = kitchenYard;
+
+  const oven = buildOven(17.5, -146.5, Math.PI * 0.3);
+  add(oven.group);
+  collision.addBox(17.5, -146.5, 1.1, 0.75, { top: oven.baseY + 1.3, tag: 'oven' });
+  handles.oven = oven;
+
+  const carvingStation = buildCarvingStation(26.5, -141.5, Math.PI * 1.1);
+  add(carvingStation.group);
+  collision.addBox(26.5, -141.5, 0.8, 0.5, { top: carvingStation.baseY + 1.0, tag: 'carving-station' });
+  handles.carvingStation = carvingStation;
+
   // The last fence before the road: broken open on the west, which is where the truck stands.
   add(buildFence(collision, -52, -132, -14, -132));
   add(buildFence(collision, 8, -132, 52, -132));
