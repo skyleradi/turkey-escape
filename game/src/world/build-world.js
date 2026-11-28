@@ -288,13 +288,20 @@ export function buildWorld(random, collision) {
     collision.addBox(stationAt.x, stationAt.z, 0.7, 0.45, { top: station2.baseY + 1.0, tag: 'carving-station' });
     handles.carvingStationMaze = station2;
   }
-  // The ruin stubs move to the margins, outside the maze footprint, so they read as the remains of
-  // whatever used to be here rather than as an alternative route around the labyrinth.
-  for (const [rx, rz] of [[-40, -66], [38, -74], [-42, -84], [40, -60]]) {
+  // The ruin stubs move to the margins, outside the maze footprint and clear of the eastern corridor,
+  // so they read as the remains of whatever used to be here rather than as an alternative route.
+  for (const [rx, rz] of [[-44, -66], [44, -74], [-44, -84], [44, -60]]) {
     const ruin = buildRuin(random, collision, rx, rz);
     add(ruin.group);
     handles.ruins.push({ ...ruin, x: rx, z: rz });
   }
+  // Seal the flanks of the maze. Without these two runs the maze is 51 m wide inside a 92 m zone, so a
+  // player simply walks around the east or west side and never enters the labyrinth at all - measured:
+  // the route bot took the eastern bypass and reached the camp gate without touching a maze wall. The
+  // fences close z = -54.6 either side of the entrance, so the only way north through Ashby Ruins is
+  // the maze's own mouth.
+  add(buildFence(collision, -60, -54.6, -25.9, -54.6));
+  add(buildFence(collision, 25.1, -54.6, 60, -54.6));
   // A broken road that stops at the maze's south wall, so the maze is on the route rather than
   // beside it: the player has to go through, not around.
   add(mesh(new THREE.BoxGeometry(6, 0.1, 10), new THREE.MeshStandardMaterial({ color: 0x54514a, roughness: 1 }), 0, groundHeightAt(0, -95) + 0.05, -95, false));
