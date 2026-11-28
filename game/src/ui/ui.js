@@ -55,8 +55,8 @@ const STYLE = `
 #quest .routepips { display: flex; gap: 4px; margin-top: 7px; }
 #quest .routepips .pip { width: 14px; height: 3px; border-radius: 2px; background: rgba(255,255,255,.16); }
 #quest .routepips .pip.on { background: var(--gold); }
-.atlas { display: block; width: 100%; max-width: 340px; margin: 12px auto 4px; border: 1px solid rgba(255,255,255,.1); border-radius: 4px; image-rendering: auto; }
-.atlaslegend { display: flex; gap: 12px; justify-content: center; margin-bottom: 12px; font-size: 9.5px; letter-spacing: .06em; text-transform: uppercase; }
+.atlas { display: block; width: auto; height: 46vh; max-height: 420px; margin: 12px auto 6px; border: 1px solid rgba(255,255,255,.1); border-radius: 4px; }
+.atlaslegend { display: flex; flex-wrap: wrap; gap: 6px 11px; justify-content: center; margin-bottom: 12px; font-size: 9px; letter-spacing: .05em; text-transform: uppercase; }
 .atlaslegend .k { display: inline-flex; align-items: center; gap: 5px; color: var(--dim); }
 .atlaslegend .k::before { content: ''; width: 9px; height: 2px; border-radius: 1px; background: currentColor; }
 .atlaslegend .k.gold { color: var(--gold); }
