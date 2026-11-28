@@ -1,0 +1,3 @@
+# Build output: main.ts writes it, the grader writes its own /output.
+out/
+node_modules/
