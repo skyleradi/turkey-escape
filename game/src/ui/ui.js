@@ -55,6 +55,14 @@ const STYLE = `
 #quest .routepips { display: flex; gap: 4px; margin-top: 7px; }
 #quest .routepips .pip { width: 14px; height: 3px; border-radius: 2px; background: rgba(255,255,255,.16); }
 #quest .routepips .pip.on { background: var(--gold); }
+.atlas { display: block; width: 100%; max-width: 340px; margin: 12px auto 4px; border: 1px solid rgba(255,255,255,.1); border-radius: 4px; image-rendering: auto; }
+.atlaslegend { display: flex; gap: 12px; justify-content: center; margin-bottom: 12px; font-size: 9.5px; letter-spacing: .06em; text-transform: uppercase; }
+.atlaslegend .k { display: inline-flex; align-items: center; gap: 5px; color: var(--dim); }
+.atlaslegend .k::before { content: ''; width: 9px; height: 2px; border-radius: 1px; background: currentColor; }
+.atlaslegend .k.gold { color: var(--gold); }
+.atlaslegend .k.green { color: #7d9a5a; }
+.atlaslegend .k.white { color: #fff; }
+.atlaslegend .k.white::before { width: 5px; height: 5px; border-radius: 50%; }
 .qobj { font-size: 10.5px; line-height: 1.75; color: var(--dim); letter-spacing: .04em; }
 .qobj.done { color: #7d9a5a; text-decoration: line-through; text-decoration-color: rgba(125,154,90,.5); }
 
@@ -576,11 +584,18 @@ export function createUI(root) {
     openPanel(`
       <h2>The Valley</h2>
       <div class="sub">Hollow Creek Farm to Route 9 · press <b>M</b> to close</div>
+      <canvas id="atlas" class="atlas"></canvas>
+      <div class="atlaslegend"><span class="k gold">gate</span><span class="k green">open</span><span class="k white">you</span></div>
       ${rows}
       <div class="row" style="margin-top:16px;border:0"><label>Distance walked</label><span class="val">${Math.round(state.distance)} m</span></div>
       <div class="row" style="border:0"><label>Quests complete</label><span class="val">${state.questsDone}/${state.questsTotal}</span></div>
       <div class="row" style="border:0"><label>Items collected</label><span class="val">${state.items}</span></div>
     `);
+
+    // The atlas is drawn after the panel exists, because it needs a canvas element to paint on. The
+    // caller hands in the renderer; without one the panel still works, it just has no map.
+    const canvas = el.querySelector('#atlas');
+    if (canvas && state.atlas) state.atlas.draw(canvas);
   }
 
   function settingsPanel(settings, onChange) {

@@ -23,6 +23,7 @@ import { createEnemy, buildHumanoid, buildDog, ST } from './actors/enemy.js';
 import { createInventory } from './systems/inventory.js';
 import { createQuests } from './systems/quests.js';
 import { createRouteGuide } from './systems/route-guide.js';
+import { createAtlas } from './ui/atlas.js';
 import { createInteraction, pickupTarget, gateTarget, hidingTarget, trapTarget, bridgeTarget, tunnelTarget, truckTarget } from './systems/interaction.js';
 import { scatterPickups } from './systems/pickups.js';
 import { placeTraps } from './systems/traps.js';
@@ -250,6 +251,9 @@ const quests = createQuests({ player, inventory, handles, flags });
 // The route guide is the run's spine: which gate is next, what it wants, and how far it is. The HUD
 // reads it every frame so a player who is lost is told the direction instead of left to wander.
 const routeGuide = createRouteGuide({ player, inventory, handles, flags });
+// The atlas draws the valley from the collision world itself, so the map on the M panel cannot
+// disagree with the geometry the player is walking through.
+const atlas = createAtlas({ collision, handles, zones: ZONES, player });
 quests.onEvent((type, quest) => {
   if (type === 'complete') {
     audio.play('quest');
@@ -780,6 +784,7 @@ function openMap() {
     questsDone: quests.completed,
     questsTotal: quests.quests.length,
     items: game.itemsCollected,
+    atlas,
   });
 }
 
