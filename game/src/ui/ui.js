@@ -51,6 +51,10 @@ const STYLE = `
 #quest .qtitle { font-size: 13.5px; letter-spacing: .05em; color: var(--gold); }
 #quest .qhint { margin-top: 5px; font-size: 11px; line-height: 1.55; color: var(--dim); }
 #quest .qobjwrap { margin-top: 9px; }
+#quest .routeline { margin-top: 10px; padding-top: 9px; border-top: 1px solid rgba(232,176,75,.22); font-size: 11.5px; line-height: 1.5; color: var(--gold); letter-spacing: .02em; }
+#quest .routepips { display: flex; gap: 4px; margin-top: 7px; }
+#quest .routepips .pip { width: 14px; height: 3px; border-radius: 2px; background: rgba(255,255,255,.16); }
+#quest .routepips .pip.on { background: var(--gold); }
 .qobj { font-size: 10.5px; line-height: 1.75; color: var(--dim); letter-spacing: .04em; }
 .qobj.done { color: #7d9a5a; text-decoration: line-through; text-decoration-color: rgba(125,154,90,.5); }
 
@@ -184,6 +188,10 @@ export function createUI(root) {
   const questTitle = make('div', { class: 'qtitle' });
   const questHint = make('div', { class: 'qhint' });
   const questObjs = make('div', { class: 'qobjwrap' });
+  // The route line: one sentence naming the next gate, what it wants and how far it is, plus a row
+  // of pips showing how many of the run's gates are behind you.
+  const routeLine = make('div', { class: 'routeline' });
+  const routePips = make('div', { class: 'routepips' });
   const promptWhat = make('span', { class: 'what' });
   const toastsEl = make('div', { id: 'toasts' });
   const bestEl = make('div', { class: 'best' });
@@ -205,7 +213,7 @@ export function createUI(root) {
     make('div', { id: 'compass' }, [compassCanvas]),
     make('div', { id: 'zone' }, [zoneName, zoneHint]),
     make('div', { id: 'detect' }, [detectEye, make('div', { class: 'track' }, [detectFill])]),
-    make('div', { id: 'quest' }, [questTitle, questHint, questObjs]),
+    make('div', { id: 'quest' }, [questTitle, questHint, questObjs, routeLine, routePips]),
     make('div', { id: 'vitals' }, vitalsBars),
     make('div', { id: 'prompt' }, [make('span', { class: 'key', text: 'E' }), promptWhat]),
     toastsEl,
@@ -282,6 +290,20 @@ export function createUI(root) {
     apply('health', vitals.health, vitals.maxHealth);
     apply('stamina', vitals.stamina, vitals.maxStamina);
     apply('hunger', vitals.hunger, vitals.maxHunger);
+  }
+
+  // The route line: one sentence naming the next gate, what it wants and how far it is. It sits
+  // under the quest block because that is where a lost player looks first.
+  function setRoute(text, progress) {
+    if (!routeLine) return;
+    routeLine.textContent = text;
+    if (!routePips || !progress) return;
+    if (routePips.childElementCount !== progress.total) {
+      routePips.replaceChildren(...Array.from({ length: progress.total }, () => make('i', { class: 'pip' })));
+    }
+    Array.from(routePips.children).forEach((node, i) => {
+      node.className = i < progress.done ? 'pip on' : 'pip';
+    });
   }
 
   function setQuest(snapshot) {
@@ -677,6 +699,7 @@ export function createUI(root) {
     setScore,
     setVitals,
     setQuest,
+    setRoute,
     setZone,
     setDetection,
     setPrompt,
