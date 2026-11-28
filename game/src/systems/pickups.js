@@ -64,6 +64,13 @@ export function scatterPickups(random) {
     return p;
   };
 
+  // --- Inside the pen. The latch is wired shut and the hint says "something metal would pry it",
+  // so the metal has to be within reach of a bird that cannot leave yet: scrap wire off the pen
+  // itself, and a stone to strike it against. Without these two the run is a soft-lock — the pen
+  // gate needs a pick (metal + stone) or the barn key, and both used to spawn outside the wire.
+  push('metal', 1.5, 50.8, 1);
+  push('stone', -1.6, 53.2, 1);
+
   // --- Farmyard: corn in the coop, metal at the tractor, rope by the barn, cloth on the line.
   push('corn', -25.2, 50.4, 2);
   push('corn', -27.4, 53.6, 1);

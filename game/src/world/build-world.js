@@ -86,10 +86,12 @@ export function buildWorld(random, collision) {
   add(coop.group);
   add(mesh(new THREE.BoxGeometry(1.4, 0.12, 1.6), MAT.plank, -22.4, coop.baseY + 0.2, 52));
 
-  // The storage shed by the pen gate.
+  // The storage shed by the pen gate. The door is 2.6 m because a 1.5 m opening leaves only 0.35 m
+  // of free line once the fence halving is applied at both jambs, and the bird's capsule is 0.92 m
+  // across: the barn key inside was unreachable and the yard gate behind it was unopenable.
   const shed = buildBuilding(collision, {
     x: 8, z: 57, width: 4.6, depth: 4, height: 2.6,
-    wallMaterial: MAT.woodDark, trimMaterial: MAT.wood, doorSide: '-z', doorWidth: 1.5, tag: 'shed',
+    wallMaterial: MAT.woodDark, trimMaterial: MAT.wood, doorSide: '-z', doorWidth: 2.6, tag: 'shed',
   });
   handles.shed = { ...shed, x: 8, z: 57 };
   add(shed.group);
@@ -288,6 +290,10 @@ export function buildWorld(random, collision) {
   // ---------------------------------------------------------------- CAMP (z -128..-92)
   add(buildFence(collision, -30, -96, -30, -122));
   add(buildFence(collision, 30, -96, 30, -122));
+  // The south wall of the camp. Without it the gate is scenery: the camp sits open along z = -96
+  // and a bird can walk in at x = -15 or x = 15 without ever touching the gate the quest asks for.
+  add(buildFence(collision, -30, -96, -2.5, -96));
+  add(buildFence(collision, 2.5, -96, 30, -96));
   // The gate into the camp, barred until the hunters are handled.
   const campGateY = groundHeightAt(0, -96);
   const campGate = new THREE.Group();
