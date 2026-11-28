@@ -26,6 +26,16 @@ until you find what opens the next.
 
 - **Sneak or run.** `X` crouches, `Shift` sprints. Both are loud in different ways: the dog hears a
   sprint from 24 m, and sees a crouched bird from 11 m.
+- **Ashby Ruins is a labyrinth, and the only way north.** A generated perfect maze, 15 × 11 cells of
+  3.4 m, 190 solid walls, 17 dead ends. The path from the south entrance to the north exit is 127.5 m
+  against 34 m of open ground — 3.75× the straight line. Sixteen of the seventeen dead ends hold a
+  trap, and the middle one holds a second lit oven and a carving station, so a wrong turn can end at
+  a fire rather than at a wall. The zone is sealed to the map edge on three sides: walking around the
+  puzzle is not an option, which `qa/mazeseal.mjs` proves by flood fill rather than by inspection.
+- **Two kitchens, and the cooks throw.** Every carving station winds up, aims, and throws a knife
+  that is swept against the bird's capsule so a 20 m/s blade cannot tunnel through it. The cook needs
+  line of sight: a maze wall between you and the station is cover, because the throw uses the same
+  solid test the bird moves against.
 - **Three ways out.** A plank deck across the mill race, a tunnel behind the ruins, or the truck on
   Route 9 with the key off the hunter camp table. Each needs different salvage.
 - **Eight missions.** Disarm the traps, craft a pick, find the barn key, get past the hunters.
