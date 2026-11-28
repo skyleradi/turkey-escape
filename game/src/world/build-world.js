@@ -295,13 +295,27 @@ export function buildWorld(random, collision) {
     add(ruin.group);
     handles.ruins.push({ ...ruin, x: rx, z: rz });
   }
-  // Seal the flanks of the maze. Without these two runs the maze is 51 m wide inside a 92 m zone, so a
-  // player simply walks around the east or west side and never enters the labyrinth at all - measured:
-  // the route bot took the eastern bypass and reached the camp gate without touching a maze wall. The
-  // fences close z = -54.6 either side of the entrance, so the only way north through Ashby Ruins is
-  // the maze's own mouth.
-  add(buildFence(collision, -60, -54.6, -25.9, -54.6));
-  add(buildFence(collision, 25.1, -54.6, 60, -54.6));
+  // Seal the zone around the maze.
+  //
+  // A 51 m maze inside a 92 m zone is bypassable: the first seal only walled z = -54.6 from the maze
+  // edges to the boundary, and a flood fill at the player's capsule size still found a route north -
+  // it ran south of the maze then out past x = +/-30 and up. The labyrinth has to be the only way
+  // through, so this is a three-sided box: the maze's north wall extended to the zone edges, plus
+  // east and west walls the full depth of the zone, plus one south wall with a gap only at the maze
+  // mouth. Anything less and the player walks around the puzzle the level is built on.
+  // The box runs to the terrain edge at +/-68, not the 60 first assumed: a flood fill found the route
+  // at x = -62, in the 2 m between the fence and the map edge. The wall has to meet the world border
+  // or it is not a wall.
+  const EDGE = 68;
+  // Overlap the seal a metre into the maze's own wall. Ending the fence exactly at the maze edge
+  // (-25.9) left a hairline the capsule could thread: a flood fill found the route at x = -26.5.
+  add(buildFence(collision, -EDGE, -54.6, -24.9, -54.6));
+  add(buildFence(collision, 24.1, -54.6, EDGE, -54.6));
+  add(buildFence(collision, -EDGE, -94, -EDGE, -54.6));
+  add(buildFence(collision, EDGE, -94, EDGE, -54.6));
+  // The south wall, broken only at the maze's entrance mouth (x = -0.4, 3.4 m wide).
+  add(buildFence(collision, -EDGE, -94, -2.2, -94));
+  add(buildFence(collision, 1.4, -94, EDGE, -94));
   // A broken road that stops at the maze's south wall, so the maze is on the route rather than
   // beside it: the player has to go through, not around.
   add(mesh(new THREE.BoxGeometry(6, 0.1, 10), new THREE.MeshStandardMaterial({ color: 0x54514a, roughness: 1 }), 0, groundHeightAt(0, -95) + 0.05, -95, false));

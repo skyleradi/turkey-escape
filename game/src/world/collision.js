@@ -2,7 +2,7 @@
 // vehicles) and one height function. Movement resolves against them in two passes so sliding
 // along a fence feels smooth instead of sticky.
 import * as THREE from '../../vendor/three.module.min.js';
-import { groundHeightAt } from './zones.js';
+import { groundHeightAt, halfWidthAt } from './zones.js';
 
 export function createCollision() {
   const circles = [];
@@ -61,6 +61,18 @@ export function createCollision() {
     let hitX = false;
     let hitZ = false;
 
+    // Hold every mover inside the valley. The terrain ends at halfWidthAt(z), but nothing used to
+    // enforce it, so an actor could walk off the world entirely - measured: a probe walked to x = 120
+    // past every wall. Clamping here rather than in the player fixes it for every actor at once.
+    {
+      const limit = Math.max(20, halfWidthAt(nz) - 1.5);
+      const clampedX = Math.max(-limit, Math.min(limit, nx));
+      if (clampedX !== nx) { nx = clampedX; hitX = true; }
+      // North and south ends of the valley, from the zone table.
+      if (nz > 78) { nz = 78; hitZ = true; }
+      if (nz < -172) { nz = -172; hitZ = true; }
+    }
+
     for (let pass = 0; pass < 2; pass += 1) {
       for (const c of circles) {
         if (y > c.top || y + 1.6 < c.bottom) continue;
@@ -108,6 +120,14 @@ export function createCollision() {
 
   /** Is a point inside any solid (used for spawning and for line-of-sight ends)? */
   function blocked(x, z, y = 1) {
+    // The world edge. `move` clamps to the same limit, so a mover and a query agree about where the
+    // valley stops. Without this the atlas, the QA probes and the enemy AI all believed the void
+    // outside halfWidthAt was walkable, which is how a "sealed" maze still had a route around it.
+    {
+      const limit = Math.max(20, halfWidthAt(z) - 1.5);
+      if (x < -limit || x > limit) return true;
+      if (z > 78 || z < -172) return true;
+    }
     for (const c of circles) {
       if (y > c.top || y < c.bottom) continue;
       const dx = x - c.x;

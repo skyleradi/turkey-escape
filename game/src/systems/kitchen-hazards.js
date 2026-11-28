@@ -154,12 +154,27 @@ export function createKitchenHazards(scene, handles, options = {}) {
     let inRangeOf = null;
     let nearestStation = null;
     let nearestDist = Infinity;
+    // The comment above has always claimed the cook throws "in line of sight", but the test was pure
+    // distance, so a cook with a 3.4 m maze wall between it and the bird threw straight through the
+    // wall. That is not a scary hazard, it is an unfair one: the player cannot read it and cannot
+    // dodge it. `blocked` is the same solid test the movement code uses, so the knife and the bird
+    // agree about what a wall is.
+    const canSee = options.blockedAt ?? null;
     for (const post of stations) {
       const dx = p.pos.x - post.x;
       const dz = p.pos.z - post.z;
       const dist = Math.hypot(dx, dz);
       if (dist < nearestDist) { nearestDist = dist; nearestStation = post; }
-      const inRange = dist < 22 && dist > 2.2 && p.alive && !p.hidden;
+      let sees = true;
+      if (canSee && dist <= 22) {
+        // Sample the straight line between the cook's hand and the bird at 0.5 m steps.
+        const steps = Math.max(2, Math.ceil(dist / 0.5));
+        for (let s = 1; s < steps; s += 1) {
+          const f = s / steps;
+          if (canSee(post.x + dx * f, post.z + dz * f, post.baseY + 1.2)) { sees = false; break; }
+        }
+      }
+      const inRange = dist < 22 && dist > 2.2 && p.alive && !p.hidden && sees;
       if (inRange && !inRangeOf) inRangeOf = post;
     }
 
@@ -168,7 +183,13 @@ export function createKitchenHazards(scene, handles, options = {}) {
       if (state.windup <= 0) {
         // Release: aim at where the bird is now, with a small lead so a straight line is punished.
         const from = state.windupFrom ?? station;
-        const target = new THREE.Vector3(p.pos.x + p.vel.x * 0.18, p.pos.y + 0.55, p.pos.z + p.vel.z * 0.18);
+        // Aim at the bird's body, not its feet: `p.pos.y` is the base of the capsule, so a throw
+        // solved to that height ploughs into the ground in front of it and never reaches the chest.
+        const target = new THREE.Vector3(
+          p.pos.x + p.vel.x * 0.18,
+          p.pos.y + 0.55,
+          p.pos.z + p.vel.z * 0.18,
+        );
         const origin = new THREE.Vector3(from.x, from.baseY + 1.5, from.z);
         const knife = freeKnife();
         knife.throwFrom(origin, target, 15.5 + Math.random() * 4);

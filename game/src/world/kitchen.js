@@ -210,6 +210,11 @@ export function buildCarvingStation(x, z, yaw = 0) {
  * sticks in whatever it lands in. The game owns the hit test; this owns the geometry and the arc.
  */
 export function createThrownKnife(scene) {
+  /**
+   * Gravity acting on a thrown knife, m/s². `throwFrom` solves its vertical velocity against THIS
+   * value and `update` integrates with it, so the solved arc and the simulated arc cannot drift.
+   */
+  const KNIFE_GRAVITY = 9.4;
   const model = buildCarvingKnife();
   // A thrown knife is bigger on screen than one on a board, and the player has to read it coming.
   model.scale.setScalar(1.9);
@@ -226,7 +231,18 @@ export function createThrownKnife(scene) {
     stuckTimer: 0,
   };
 
-  /** Throw from a point toward a target point, with a flat arc and a fixed spin. */
+  /**
+   * Throw from a point toward a target point, with a flat arc and a fixed spin.
+   *
+   * The vertical aim matters more than it looks: the throw used to flatten `dir.y` to zero and then
+   * give the knife a constant `vel.y = 1.1`, so every throw left the cook's hand already climbing and
+   * only came back down under gravity. Measured: at 6 m the knife crossed the bird's column at 1.17 m
+   * above its feet while the bird's capsule is 0.9 m tall - it flew over the turkey's head every time,
+   * and the maze station, whose neighbours are 3.4 m cell walls, could never land a hit at all.
+   *
+   * The fix is to solve for the vertical velocity that actually reaches the target: given the
+   * horizontal travel time at this speed, pick `vel.y` so the arc passes through the target's height.
+   */
   function throwFrom(origin, target, speed = 15) {
     state.active = true;
     state.stuck = false;
@@ -236,9 +252,15 @@ export function createThrownKnife(scene) {
     const dir = new THREE.Vector3().subVectors(target, origin);
     dir.y = 0;
     if (dir.lengthSq() < 0.0001) dir.set(0, 0, 1);
+    const flat = dir.length();
     dir.normalize();
     state.vel.copy(dir).multiplyScalar(speed);
-    state.vel.y = 1.1;
+    // Aim at the target, not above it. Horizontal flight takes flat/speed seconds; over that time
+    // gravity takes GRAVITY * t out of the vertical, so the launch velocity that lands on
+    // target.y is (dy + 0.5*g*t^2) / t. The previous constant (+1.1) was a lob that overflew
+    // everything closer than about 8 m.
+    const tFlight = Math.max(0.08, flat / Math.max(1, speed));
+    state.vel.y = (target.y - origin.y + 0.5 * KNIFE_GRAVITY * tFlight * tFlight) / tFlight;
     model.visible = true;
     model.position.copy(state.pos);
     // Point the blade along the direction of travel.
@@ -265,7 +287,7 @@ export function createThrownKnife(scene) {
     }
 
     state.pos.addScaledVector(state.vel, dt);
-    state.vel.y -= 9.4 * dt;
+    state.vel.y -= KNIFE_GRAVITY * dt;
     state.spin += dt * 22;
     model.position.copy(state.pos);
     // Tumble end over end while it flies: a knife thrown by a cook is not a dart.

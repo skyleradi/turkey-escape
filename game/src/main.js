@@ -66,7 +66,11 @@ const particles = createParticles(scene);
 const audio = createAudio();
 const contact = createContactShadow(scene, 0.62);
 // The kitchen's hazards: the oven's kill volume and the thrown carving knives.
-const kitchen = createKitchenHazards(scene, world.handles);
+const kitchen = createKitchenHazards(scene, world.handles, {
+  // The cook needs the same solid test the bird moves against, or "in line of sight" is a claim the
+  // code does not honour and a maze wall is not cover.
+  blockedAt: (x, z, y) => collision.blocked(x, z, y),
+});
 
 // ---- Enemies
 const enemies = [];
