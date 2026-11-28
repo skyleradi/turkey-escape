@@ -1,217 +1,278 @@
-// Turkey Escape — the hand-in.
+// Turkey Escape — the hand-in program.
 //
-// The game itself is game/: plain static files a desktop browser loads offline (game/index.html and
-// its ES modules, with three.js vendored under game/vendor/ and no network request at run time).
-// This program copies that folder and the screenshots beside it to /output, then writes
-// /output/dossier.json with the vendored make.fun library, which is the summary the judge reads.
+// The game lives in game/ as plain static files: game/index.html plus its ES modules, with three.js
+// vendored under game/vendor/ so nothing is fetched at run time. This program does not build the
+// game; it stages it. It copies game/ and screenshots/ into the output directory and then writes
+// dossier.json with the kit's own library, which is the summary an AI judge reads.
 //
-// Serve it locally with `node serve.ts` and open http://localhost:8080.
-// Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
+// Run it locally with MAKEFUN_OUTPUT_DIR standing in for the grader's /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+//
+// Play the game itself with `node serve.ts`, which serves game/ on http://localhost:8080.
 
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-game.ts';
 
-const here = fileURLToPath(new URL('.', import.meta.url));
-const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+const root = fileURLToPath(new URL('./', import.meta.url));
+const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-// The scorer's own caps (reference/gate.json). Only text_max_bytes shapes the bytes; the rest refuse
-// an entry the scorer would refuse anyway, which is better to learn here than at submission.
+// The scorer's caps, mirroring reference/gate.json. Only text_max_bytes changes the dossier's bytes;
+// the others are here so a file the gate would refuse is refused on this machine first, where the
+// message is cheap.
+const DOSSIER_TEXT_CAP = 163840;
+const SHOT_LIMIT = 4;
+const SHOT_BYTE_CAP = 262144;
+const SHOT_LONG_EDGE = 1280;
+const SHOT_SHORT_EDGE = 480;
+const GAME_FILE_CAP = 993;
+const GAME_BYTE_CAP = 50331648;
+const PATH_BYTE_CAP = 1000;
+const DOSSIER_BYTE_CAP = 1572864;
+
 const CAPS = {
-  text_max_bytes: 163840,          // 160 KiB of source text in the dossier
-  screenshots: { max: 4, max_bytes: 262144 },
-  game_max_files: 993,
-  game_max_bytes: 50331648,        // 48 MiB of game files
-  game_path_max_bytes: 1000,
+  text_max_bytes: DOSSIER_TEXT_CAP,
+  screenshots: { max: SHOT_LIMIT, max_bytes: SHOT_BYTE_CAP },
+  game_max_files: GAME_FILE_CAP,
+  game_max_bytes: GAME_BYTE_CAP,
+  game_path_max_bytes: PATH_BYTE_CAP,
 };
 
-// The screenshot row of the gate: long side at most 1280, short side at least 480.
-const SHOT_MAX_LONG = 1280;
-const SHOT_MIN_SHORT = 480;
-
-/** Every file under a directory, as paths relative to it. */
-function walk(dir, base = dir, acc = []) {
+/**
+ * Every regular file under `dir`, as paths relative to it, with '/' separators.
+ *
+ * A directory entry that is neither a file nor a directory (a symlink, a socket) is reported by name
+ * instead of followed: the gate refuses game/ that is not plain files and directories, so following
+ * one here would hide the very thing that fails the entry.
+ */
+function listFiles(dir, base = dir, found = [], odd = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
-    if (entry.isDirectory()) walk(full, base, acc);
-    else if (entry.isFile()) acc.push(relative(base, full));
+    if (entry.isDirectory()) {
+      listFiles(full, base, found, odd);
+    } else if (entry.isFile()) {
+      found.push(relative(base, full).split(sep).join('/'));
+    } else {
+      odd.push(relative(base, full).split(sep).join('/'));
+    }
   }
-  return acc;
+  return { found, odd };
 }
 
 /**
- * Read a screenshot's pixel dimensions without decoding it.
+ * A screenshot's pixel size, read from the file's own header rather than by decoding it.
  *
- * PNG: the IHDR chunk is always first, so width and height sit at bytes 16 and 20 of the file.
- * JPEG: walk the marker segments to the first start-of-frame, which carries height then width.
- * Returns null for anything else, which the gate would refuse as "not a whole PNG or JPEG".
+ * PNG puts an IHDR chunk first, so the width and height are the two big-endian 32-bit words at byte
+ * 16. JPEG has no fixed offset: the segments are walked until a start-of-frame marker, which carries
+ * the height then the width as 16-bit words. Anything else returns null, which is the gate's own
+ * verdict, "not a whole PNG or JPEG".
  */
-function imageSize(buf) {
-  if (buf.length > 24 && buf.readUInt32BE(0) === 0x89504e47 && buf.toString('ascii', 12, 16) === 'IHDR') {
-    return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20), kind: 'png' };
+function readImageSize(bytes) {
+  const isPng = bytes.length >= 24
+    && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+    && bytes.toString('latin1', 12, 16) === 'IHDR';
+  if (isPng) {
+    return { kind: 'png', width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
   }
-  if (buf.length > 4 && buf[0] === 0xff && buf[1] === 0xd8) {
-    let at = 2;
-    while (at + 9 < buf.length) {
-      if (buf[at] !== 0xff) { at += 1; continue; }
-      const marker = buf[at + 1];
-      // Standalone markers carry no length field.
-      if (marker === 0xd8 || marker === 0xd9 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) {
-        at += 2;
-        continue;
-      }
-      const length = buf.readUInt16BE(at + 2);
-      // SOF0..SOF15, excluding the four that are not frame headers.
-      const isFrame = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
-      if (isFrame) {
-        return { height: buf.readUInt16BE(at + 5), width: buf.readUInt16BE(at + 7), kind: 'jpeg' };
-      }
-      at += 2 + length;
+
+  const isJpeg = bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8;
+  if (!isJpeg) return null;
+
+  let at = 2;
+  while (at + 4 <= bytes.length) {
+    if (bytes[at] !== 0xff) { at += 1; continue; }
+    const marker = bytes[at + 1];
+    // Markers that stand alone carry no length field, so they cannot be skipped by arithmetic.
+    const standalone = marker === 0x01 || marker === 0xd8 || marker === 0xd9
+      || (marker >= 0xd0 && marker <= 0xd7);
+    if (standalone) { at += 2; continue; }
+    if (at + 4 > bytes.length) break;
+    const segmentLength = bytes.readUInt16BE(at + 2);
+    // SOF0 through SOF15 are frame headers, except the four that carry something else.
+    const frameHeader = marker >= 0xc0 && marker <= 0xcf
+      && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+    if (frameHeader) {
+      if (at + 9 > bytes.length) break;
+      return { kind: 'jpeg', height: bytes.readUInt16BE(at + 5), width: bytes.readUInt16BE(at + 7) };
     }
+    at += 2 + segmentLength;
   }
   return null;
 }
 
-/** Fail loudly, before the upload, on anything the gate would refuse. */
-function auditGameFolder(gameDir) {
-  const files = walk(gameDir);
-  const problems = [];
-
-  if (files.length > CAPS.game_max_files) {
-    problems.push(`game/ holds ${files.length} files, over the ${CAPS.game_max_files} cap`);
-  }
-
-  let bytes = 0;
-  for (const rel of files) {
-    bytes += statSync(join(gameDir, rel)).size;
-    if (Buffer.byteLength(rel, 'utf8') > CAPS.game_path_max_bytes) {
-      problems.push(`path too long: ${rel}`);
-    }
-  }
-  if (bytes > CAPS.game_max_bytes) {
-    problems.push(`game/ is ${(bytes / 1048576).toFixed(1)} MiB, over the ${CAPS.game_max_bytes / 1048576} MiB cap`);
-  }
-
-  const index = join(gameDir, 'index.html');
-  if (!existsSync(index)) problems.push('game/index.html is missing');
-  else if (statSync(index).size > 1048576) problems.push('game/index.html is over 1 MiB');
-
-  return { files: files.length, bytes, problems };
+/** Comments removed, so a URL written in prose is not read as a fetch. */
+function stripComments(source) {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/(^|[^:\\])\/\/[^\n]*/g, '$1 ');
 }
 
 /**
- * The references row: nothing the page loads may name the network.
+ * The references row, checked before the upload instead of at it.
  *
- * The gate reads every `<script src>`, `<link href>` and import-map value in index.html, then every
- * script reachable from it, and fails on an `http:`/`https:` URL or a protocol-relative `//host`.
- * A `data:` URI loads nothing and always passes. This scan is deliberately blunt — it looks at the
- * page and every module under game/ — because a false alarm here is cheap and a miss is not.
+ * The gate fails an entry when anything the page loads names the network: an `http:`/`https:` URL, a
+ * protocol-relative `//host`. It reads every `src`, `href` and import-map value in index.html, then
+ * every module reachable from it. This scan is deliberately wider than the gate's — every script
+ * under game/, reachable or not — because a false alarm costs a minute and a miss costs the entry.
  */
-function auditReferences(gameDir) {
+function checkReferences(gameDir) {
   const problems = [];
-  const scripts = walk(gameDir).filter((rel) => /\.(m?js)$/i.test(rel));
+  const { found } = listFiles(gameDir);
+  const scripts = found.filter((rel) => /\.m?js$/i.test(rel));
 
-  const scan = (rel, text) => {
-    // Strip block and line comments so a URL in prose is not mistaken for a fetch.
-    const code = text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:])\/\/[^\n]*/g, '$1 ');
-    const network = code.match(/(?:^|[^a-zA-Z0-9_$])(https?:\/\/|\/\/[a-zA-Z0-9-]+\.[a-zA-Z]{2,})/);
-    if (network) problems.push(`${rel}: names the network (${network[0].trim().slice(0, 60)})`);
-  };
+  const networkIn = (text) => stripComments(text).match(
+    /(?:^|[^A-Za-z0-9_$])(https?:\/\/|\/\/[A-Za-z0-9-]+\.[A-Za-z]{2,})/,
+  );
 
-  const index = join(gameDir, 'index.html');
-  if (existsSync(index)) {
-    const html = readFileSync(index, 'utf8');
-    // Attribute values only: the gate scans what an attribute carries, not the document text.
-    for (const match of html.matchAll(/\b(?:src|href|content)\s*=\s*("([^"]*)"|'([^']*)')/gi)) {
-      const value = (match[2] ?? match[3] ?? '').trim();
-      if (/^data:/i.test(value)) continue;
-      if (/^(https?:)?\/\//i.test(value)) problems.push(`index.html: attribute loads ${value.slice(0, 60)}`);
-    }
-    for (const match of html.matchAll(/<script\b[^>]*type\s*=\s*"importmap"[^>]*>([\s\S]*?)<\/script>/gi)) {
-      try {
-        const map = JSON.parse(match[1]);
-        for (const target of Object.values(map.imports ?? {})) {
-          if (/^(https?:)?\/\//i.test(String(target))) problems.push(`index.html: import map points at ${String(target).slice(0, 60)}`);
-        }
-      } catch {
-        problems.push('index.html: the import map is not JSON');
+  const indexPath = join(gameDir, 'index.html');
+  if (existsSync(indexPath)) {
+    const html = readFileSync(indexPath, 'utf8');
+    // Attribute values only: the gate scans what an attribute carries, never the document's prose.
+    for (const match of html.matchAll(/\b(?:src|href|content)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) {
+      const value = (match[1] ?? match[2] ?? '').trim();
+      if (value === '' || /^data:/i.test(value)) continue;
+      if (/^(?:https?:)?\/\//i.test(value)) {
+        problems.push(`index.html: an attribute loads ${value.slice(0, 64)}`);
       }
     }
+    for (const match of html.matchAll(/<script\b[^>]*\btype\s*=\s*["']importmap["'][^>]*>([\s\S]*?)<\/script>/gi)) {
+      let map;
+      try {
+        map = JSON.parse(match[1]);
+      } catch {
+        problems.push('index.html: the import map is not JSON');
+        continue;
+      }
+      for (const target of Object.values(map.imports ?? {})) {
+        if (/^(?:https?:)?\/\//i.test(String(target))) {
+          problems.push(`index.html: the import map points at ${String(target).slice(0, 64)}`);
+        }
+      }
+    }
+  } else {
+    problems.push('game/index.html is missing');
   }
 
-  for (const rel of scripts) scan(rel, readFileSync(join(gameDir, rel), 'utf8'));
+  for (const rel of scripts) {
+    const hit = networkIn(readFileSync(join(gameDir, rel), 'utf8'));
+    if (hit) problems.push(`${rel}: names the network (${hit[0].trim().slice(0, 64)})`);
+  }
 
-  return { scripts: scripts.length, problems };
+  return { scanned: scripts.length, problems };
 }
 
-/** The screenshots must be 3 or 4 whole images inside the size and dimension caps. */
-function auditScreenshots(shotsDir) {
-  if (!existsSync(shotsDir)) return { count: 0, problems: ['screenshots/ is missing'] };
+/** The game folder's own row: plain files, inside the count, byte and path caps. */
+function checkGameFolder(gameDir) {
+  const problems = [];
+  if (!existsSync(gameDir)) return { files: 0, bytes: 0, problems: ['game/ is missing'] };
+
+  const { found, odd } = listFiles(gameDir);
+  for (const rel of odd) problems.push(`${rel}: not a plain file or directory`);
+
+  if (found.length > GAME_FILE_CAP) {
+    problems.push(`game/ holds ${found.length} files, over the ${GAME_FILE_CAP} cap`);
+  }
+
+  let bytes = 0;
+  for (const rel of found) {
+    bytes += statSync(join(gameDir, rel)).size;
+    if (Buffer.byteLength(rel, 'utf8') > PATH_BYTE_CAP) problems.push(`path over ${PATH_BYTE_CAP} bytes: ${rel}`);
+  }
+  if (bytes > GAME_BYTE_CAP) {
+    problems.push(`game/ is ${(bytes / 1048576).toFixed(1)} MiB, over the ${GAME_BYTE_CAP / 1048576} MiB cap`);
+  }
+
+  const indexPath = join(gameDir, 'index.html');
+  if (existsSync(indexPath) && statSync(indexPath).size > 1048576) {
+    problems.push('game/index.html is over 1 MiB');
+  }
+
+  return { files: found.length, bytes, problems };
+}
+
+/** The screenshots row: 3 or 4 whole images, each inside the byte and edge caps. */
+function checkScreenshots(shotsDir) {
+  if (!existsSync(shotsDir)) return { names: [], problems: ['screenshots/ is missing'] };
+
   const names = readdirSync(shotsDir)
-    .filter((name) => !name.startsWith('.') && /\.(png|jpe?g)$/i.test(name))
+    .filter((name) => !name.startsWith('.') && /\.(?:png|jpe?g)$/i.test(name))
     .sort();
   const problems = [];
-  if (names.length < 3 || names.length > CAPS.screenshots.max) {
+
+  if (names.length < 3 || names.length > SHOT_LIMIT) {
     problems.push(`screenshots/ holds ${names.length} images, needs 3 or 4`);
   }
+
   for (const name of names) {
     const path = join(shotsDir, name);
     const size = statSync(path).size;
-    if (size > CAPS.screenshots.max_bytes) {
-      problems.push(`${name} is ${(size / 1024).toFixed(0)} KiB, over the 256 KiB cap`);
-    }
+    if (size > SHOT_BYTE_CAP) problems.push(`${name} is ${Math.round(size / 1024)} KiB, over 256 KiB`);
     if (!/^[A-Za-z0-9._-]{1,128}$/.test(name) || name.startsWith('-')) {
-      problems.push(`${name}: name uses characters the gate refuses`);
+      problems.push(`${name}: a name the gate refuses`);
     }
-    const dims = imageSize(readFileSync(path));
-    if (!dims) {
+    const size_ = readImageSize(readFileSync(path));
+    if (!size_) {
       problems.push(`${name}: not a whole PNG or JPEG`);
       continue;
     }
-    const long = Math.max(dims.width, dims.height);
-    const short = Math.min(dims.width, dims.height);
-    if (long > SHOT_MAX_LONG) problems.push(`${name} is ${dims.width}x${dims.height}, long side over ${SHOT_MAX_LONG}`);
-    if (short < SHOT_MIN_SHORT) problems.push(`${name} is ${dims.width}x${dims.height}, short side under ${SHOT_MIN_SHORT}`);
+    const longEdge = Math.max(size_.width, size_.height);
+    const shortEdge = Math.min(size_.width, size_.height);
+    if (longEdge > SHOT_LONG_EDGE) problems.push(`${name} is ${size_.width}x${size_.height}, long edge over ${SHOT_LONG_EDGE}`);
+    if (shortEdge < SHOT_SHORT_EDGE) problems.push(`${name} is ${size_.width}x${size_.height}, short edge under ${SHOT_SHORT_EDGE}`);
   }
-  return { count: names.length, problems };
+
+  return { names, problems };
 }
 
-mkdirSync(out, { recursive: true });
+// ---- Stage the entry -------------------------------------------------------------------------
 
-// 1. The game.
-const gameAudit = auditGameFolder(join(here, 'game'));
-cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
+mkdirSync(outputDir, { recursive: true });
 
-// 2. The screenshots.
-mkdirSync(join(out, 'screenshots'), { recursive: true });
-const shotsAudit = auditScreenshots(join(here, 'screenshots'));
-if (existsSync(join(here, 'screenshots'))) {
-  cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+const gameSource = join(root, 'game');
+const gameReport = checkGameFolder(gameSource);
+if (existsSync(gameSource)) {
+  // Copy file by file so the output holds exactly what was counted, nothing a walk skipped.
+  const { found } = listFiles(gameSource);
+  for (const rel of found) {
+    const target = join(outputDir, 'game', rel);
+    mkdirSync(dirname(target), { recursive: true });
+    copyFileSync(join(gameSource, rel), target);
+  }
 }
 
-// 3. The references row, read from the copy the gate will actually see.
-const refAudit = auditReferences(join(out, 'game'));
+const shotsSource = join(root, 'screenshots');
+const shotReport = checkScreenshots(shotsSource);
+mkdirSync(join(outputDir, 'screenshots'), { recursive: true });
+for (const name of shotReport.names) {
+  copyFileSync(join(shotsSource, name), join(outputDir, 'screenshots', name));
+}
 
-// 4. The dossier, built by the kit's own library so the gate's rebuild matches byte for byte.
-const dossier = buildDossier(out, CAPS);
-writeFileSync(join(out, 'dossier.json'), dossier);
+// The references row is read from the copy the gate will see, not from the repository.
+const referenceReport = checkReferences(join(outputDir, 'game'));
+
+// The dossier, built by the kit's library so the gate's own rebuild matches it byte for byte.
+const dossier = buildDossier(outputDir, CAPS);
+writeFileSync(join(outputDir, 'dossier.json'), dossier);
 const dossierBytes = Buffer.byteLength(dossier);
 
-// 5. Report. A problem is printed, never silently swallowed: an entry that fails the gate is worth
-// knowing about here, not after the upload.
-const problems = [...gameAudit.problems, ...shotsAudit.problems, ...refAudit.problems];
-if (dossierBytes > 1572864) problems.push(`dossier.json is ${(dossierBytes / 1024).toFixed(0)} KiB, over the 1.5 MiB cap`);
+// ---- Report ----------------------------------------------------------------------------------
 
-console.log(`game/        ${gameAudit.files} files, ${(gameAudit.bytes / 1024).toFixed(0)} KiB`);
-console.log(`references   ${refAudit.scripts} scripts scanned, nothing loads over the network`);
-console.log(`screenshots/ ${shotsAudit.count} images`);
-console.log(`dossier.json ${(dossierBytes / 1024).toFixed(0)} KiB`);
-if (problems.length > 0) {
+const problems = [...gameReport.problems, ...shotReport.problems, ...referenceReport.problems];
+if (dossierBytes > DOSSIER_BYTE_CAP) {
+  problems.push(`dossier.json is ${Math.round(dossierBytes / 1024)} KiB, over the 1.5 MiB cap`);
+}
+
+const kib = (n) => `${Math.round(n / 1024)} KiB`;
+console.log(`game/        ${gameReport.files} files, ${kib(gameReport.bytes)}`);
+console.log(`references   ${referenceReport.scanned} scripts scanned`);
+console.log(`screenshots/ ${shotReport.names.length} images`);
+console.log(`dossier.json ${kib(dossierBytes)}`);
+
+if (problems.length === 0) {
+  console.log('all local caps satisfied');
+} else {
   console.error('\nthe gate would refuse this entry:');
   for (const problem of problems) console.error(`  - ${problem}`);
   process.exitCode = 1;
-} else {
-  console.log('all local caps satisfied');
 }
