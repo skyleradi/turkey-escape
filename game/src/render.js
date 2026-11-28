@@ -1,171 +1,147 @@
-// Drawing only: the world's state and the current screen in, pixels out. The 1280x720 playfield
-// is scaled to fit the window and centred, the margin filled with the backdrop colour. Flat
-// shapes (a turkey, carving knives, corn cobs), canvas text for the HUD and the panels. Text that holds a number is
-// rebuilt only when the number changes, so a frame allocates nothing.
-import { FIELD, FONT, LIVES, PALETTE } from './config.js';
-import { KIND_CORN } from './world.js';
+// The renderer and its quality tiers. Low drops shadows and the post pass, medium keeps shadows
+// and skips bloom, high runs the full post chain. The tiers exist so the game is playable on a
+// laptop and still looks like the screenshots on a desktop.
+import * as THREE from '../vendor/three.module.min.js';
 
-export const SCREEN_TITLE = 'title';
-export const SCREEN_PLAY = 'play';
-export const SCREEN_PAUSED = 'paused';
-export const SCREEN_OVER = 'over';
+export const QUALITY = Object.freeze({
+  low: { shadows: false, shadowSize: 512, pixelRatio: 1, post: false, drawDistance: 120, anisotropy: 1 },
+  medium: { shadows: true, shadowSize: 1024, pixelRatio: 1.25, post: false, drawDistance: 190, anisotropy: 2 },
+  high: { shadows: true, shadowSize: 2048, pixelRatio: 1.6, post: true, drawDistance: 260, anisotropy: 4 },
+});
 
-/** The panel's width; its height grows with its lines: room for the title, the lines and the prompt. */
-const PANEL = { width: 600, top: 134, line: 34, bottom: 70 };
-const LIFE_SIZE = 20;
-const LIFE_GAP = 8;
+export function createRenderer(canvas, qualityName = 'high') {
+  const renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: qualityName !== 'low',
+    powerPreference: 'high-performance',
+    alpha: false,
+    stencil: false,
+  });
+  renderer.setClearColor(0x0b0a08, 1);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.22;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
-function cachedLabel(prefix) {
-  let value = -1;
-  let text = '';
-  return function label(next) {
-    if (next !== value) {
-      value = next;
-      text = prefix + next;
-    }
-    return text;
+  const camera = new THREE.PerspectiveCamera(58, 1, 0.1, 400);
+  camera.position.set(0, 4, 60);
+
+  let quality = QUALITY[qualityName] ?? QUALITY.high;
+  let width = 1;
+  let height = 1;
+
+  function applyQuality(name) {
+    quality = QUALITY[name] ?? QUALITY.high;
+    renderer.shadowMap.enabled = quality.shadows;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.pixelRatio));
+    camera.far = Math.max(900, quality.drawDistance * 2.4);
+    camera.updateProjectionMatrix();
+    return quality;
+  }
+
+  function resize() {
+    width = window.innerWidth;
+    height = window.innerHeight;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.pixelRatio));
+    renderer.setSize(width, height, false);
+    camera.aspect = width / Math.max(1, height);
+    camera.updateProjectionMatrix();
+  }
+
+  function render(scene) {
+    renderer.render(scene, camera);
+  }
+
+  applyQuality(qualityName);
+  resize();
+
+  return {
+    renderer, camera, render, resize, applyQuality,
+    get quality() { return quality; },
+    get width() { return width; },
+    get height() { return height; },
+    get pixelRatio() { return renderer.getPixelRatio(); },
   };
 }
 
-export function createRenderer(canvas) {
-  const context = canvas.getContext('2d');
-  const view = { scale: 1, x: 0, y: 0 };
-  const scoreLabel = cachedLabel('Score ');
-  const levelLabel = cachedLabel('Level ');
-  const finalLabel = cachedLabel('Score ');
-  const bestLabel = cachedLabel('Best ');
+/**
+ * A cheap vignette and colour grade, drawn as a full-screen quad after the scene. Not a bloom
+ * chain: on a browser game the cost of a real bloom is not worth it, and a warm grade plus a
+ * vignette does more for the Thanksgiving palette than glow does.
+ */
+export function createPostPass(renderer) {
+  const scene = new THREE.Scene();
+  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const material = new THREE.ShaderMaterial({
+    transparent: false,
+    depthTest: false,
+    depthWrite: false,
+    uniforms: {
+      tDiffuse: { value: null },
+      uVignette: { value: 0.42 },
+      uWarm: { value: 0.09 },
+      uTime: { value: 0 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
+    `,
+    fragmentShader: `
+      uniform sampler2D tDiffuse;
+      uniform float uVignette;
+      uniform float uWarm;
+      uniform float uTime;
+      varying vec2 vUv;
 
-  function resize() {
-    const ratio = window.devicePixelRatio || 1;
-    const width = Math.round(window.innerWidth * ratio);
-    const height = Math.round(window.innerHeight * ratio);
-    canvas.width = width;
-    canvas.height = height;
-    view.scale = Math.min(width / FIELD.width, height / FIELD.height);
-    view.x = (width - FIELD.width * view.scale) / 2;
-    view.y = (height - FIELD.height * view.scale) / 2;
-  }
-
-  const fonts = new Map();
-  function text(value, x, y, size, color, align) {
-    if (!fonts.has(size)) fonts.set(size, `${size}px ${FONT}`);
-    context.font = fonts.get(size);
-    context.fillStyle = color;
-    context.textAlign = align;
-    context.fillText(value, x, y);
-  }
-
-  /** A falling carving knife, point down: a flat blade over a brown handle, as wide as its box. */
-  function drawKnife(item) {
-    const handle = item.height * 0.35;
-    context.fillStyle = PALETTE.handle;
-    context.fillRect(item.x + item.width * 0.4, item.y, item.width * 0.2, handle);
-    context.fillStyle = PALETTE.knife;
-    context.beginPath();
-    context.moveTo(item.x, item.y + handle);
-    context.lineTo(item.x + item.width, item.y + handle);
-    context.lineTo(item.x + item.width / 2, item.y + item.height);
-    context.closePath();
-    context.fill();
-  }
-
-  /** The turkey: a flat brown body under a fan of three tail colours, a small head and a red wattle. */
-  function drawTurkey(player) {
-    const cx = player.x + player.width / 2;
-    const base = player.y + player.height;
-    for (let index = 0; index < 3; index += 1) {
-      context.fillStyle = PALETTE.tail[index];
-      context.beginPath();
-      context.arc(cx, base - 10, player.width * (0.62 - index * 0.12), Math.PI, 0);
-      context.fill();
-    }
-    context.fillStyle = PALETTE.player;
-    context.beginPath();
-    context.ellipse(cx, base - 12, player.width * 0.32, player.height * 0.75, 0, 0, Math.PI * 2);
-    context.fill();
-    context.fillStyle = PALETTE.head;
-    context.fillRect(cx - 7, base - 46, 14, 18);
-    context.fillStyle = PALETTE.wattle;
-    context.fillRect(cx + 2, base - 32, 6, 10);
-  }
-
-  function drawField(state) {
-    context.fillStyle = PALETTE.sky;
-    context.fillRect(0, 0, FIELD.width, FIELD.height);
-    context.fillStyle = PALETTE.ground;
-    context.fillRect(0, FIELD.groundY, FIELD.width, FIELD.height - FIELD.groundY);
-
-    const items = state.items;
-    for (let index = 0; index < items.length; index += 1) {
-      const item = items[index];
-      if (!item.active) continue;
-      if (item.kind === KIND_CORN) {
-        context.fillStyle = PALETTE.corn;
-        context.beginPath();
-        context.ellipse(item.x + item.width / 2, item.y + item.height / 2, item.width / 3, item.height / 2, 0, 0, Math.PI * 2);
-        context.fill();
-      } else {
-        drawKnife(item);
+      // A render target holds linear light; the canvas expects sRGB. Without this the whole frame
+      // comes out about two stops dark, which reads as "the lighting is broken".
+      vec3 linearToSRGB(vec3 c) {
+        return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(0.41666)) - 0.055, step(0.0031308, c));
       }
-    }
 
-    const player = state.player;
-    // Blink while invulnerable after a hit: hidden on every other tenth of a second.
-    if (player.invulnerable === 0 || Math.floor(player.invulnerable * 10) % 2 === 1) drawTurkey(player);
+      void main() {
+        vec3 c = texture2D(tDiffuse, vUv).rgb;
+        c = linearToSRGB(c);
+        // Warm grade: lift the reds, sink the blues a touch.
+        c.r = pow(c.r, 0.965) * (1.0 + uWarm * 0.5);
+        c.b = pow(c.b, 1.035) * (1.0 - uWarm * 0.4);
+        // Filmic contrast.
+        c = (c - 0.5) * 1.055 + 0.5;
+        // Vignette.
+        vec2 d = vUv - vec2(0.5);
+        float v = 1.0 - dot(d, d) * uVignette * 2.2;
+        c *= clamp(v, 0.0, 1.0);
+        // A whisper of grain so flat sky does not band.
+        float grain = fract(sin(dot(vUv * 1000.0 + uTime, vec2(12.9898, 78.233))) * 43758.5453);
+        c += (grain - 0.5) * 0.012;
+        gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+      }
+    `,
+  });
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
+  scene.add(quad);
+
+  const target = new THREE.WebGLRenderTarget(1, 1, {
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    format: THREE.RGBAFormat,
+    type: THREE.UnsignedByteType,
+  });
+
+  function setSize(w, h, ratio) {
+    target.setSize(Math.floor(w * ratio), Math.floor(h * ratio));
   }
 
-  function drawHud(state) {
-    context.textBaseline = 'top';
-    text(scoreLabel(state.score), 24, 20, 28, PALETTE.text, 'left');
-    text(levelLabel(state.level), FIELD.width / 2, 20, 28, PALETTE.text, 'center');
-    const firstLife = FIELD.width - 24 - LIVES * (LIFE_SIZE + LIFE_GAP) + LIFE_GAP;
-    text('Lives', firstLife - 12, 20, 28, PALETTE.text, 'right');
-    for (let life = 0; life < LIVES; life += 1) {
-      context.fillStyle = life < state.lives ? PALETTE.player : PALETTE.ground;
-      context.fillRect(firstLife + life * (LIFE_SIZE + LIFE_GAP), 24, LIFE_SIZE, LIFE_SIZE);
-    }
+  function render(sourceScene, sourceCamera, time) {
+    material.uniforms.uTime.value = time;
+    renderer.setRenderTarget(target);
+    renderer.clear();
+    renderer.render(sourceScene, sourceCamera);
+    renderer.setRenderTarget(null);
+    material.uniforms.tDiffuse.value = target.texture;
+    renderer.render(scene, camera);
   }
 
-  function drawPanel(title, lines, prompt) {
-    const height = PANEL.top + lines.length * PANEL.line + PANEL.bottom;
-    const x = (FIELD.width - PANEL.width) / 2;
-    const y = (FIELD.height - height) / 2;
-    context.fillStyle = PALETTE.panel;
-    context.fillRect(x, y, PANEL.width, height);
-    context.textBaseline = 'alphabetic';
-    text(title, FIELD.width / 2, y + 78, 48, PALETTE.text, 'center');
-    for (let index = 0; index < lines.length; index += 1) {
-      text(lines[index], FIELD.width / 2, y + PANEL.top + index * PANEL.line, 22, PALETTE.muted, 'center');
-    }
-    text(prompt, FIELD.width / 2, y + height - 40, 24, PALETTE.corn, 'center');
-  }
-
-  const TITLE_LINES = ['Dodge the carving knives. Catch the corn.', 'Move with ← → or A D.  Pause with P.', ''];
-  const PAUSED_LINES = ['The knives will wait for you.'];
-  const OVER_LINES = ['', ''];
-
-  /** Paint one frame: the field, then the HUD or a panel for the screen the game is on. */
-  function draw(state, screen, best) {
-    context.setTransform(1, 0, 0, 1, 0, 0);
-    context.fillStyle = PALETTE.backdrop;
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.setTransform(view.scale, 0, 0, view.scale, view.x, view.y);
-    drawField(state);
-    if (screen === SCREEN_TITLE) {
-      TITLE_LINES[2] = bestLabel(best);
-      drawPanel('Turkey Dodge', TITLE_LINES, 'Press Space or click to start');
-      return;
-    }
-    drawHud(state);
-    if (screen === SCREEN_PAUSED) drawPanel('Paused', PAUSED_LINES, 'Press P to resume');
-    else if (screen === SCREEN_OVER) {
-      OVER_LINES[0] = finalLabel(state.score);
-      OVER_LINES[1] = bestLabel(best);
-      drawPanel('Caught for dinner', OVER_LINES, 'Press Space or click to play again');
-    }
-  }
-
-  resize();
-  window.addEventListener('resize', resize);
-  return { draw };
+  return { render, setSize, material, target };
 }

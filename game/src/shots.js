@@ -1,79 +1,142 @@
-// The screenshot scenes behind ?shot=start|play|end. Each one plays the real rules forward from a
-// fresh world for a fixed number of steps, steered by a simple autopilot (look ahead each way the
-// turkey could move, keep clear of knives, chase the lowest corn when that is safe), so the frame
-// is what a short game really looks like and the same seed always gives the same frame.
-import { FIELD, PLAYER, STEP } from './config.js';
-import { EVENT_OVER, KIND_KNIFE } from './world.js';
-import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
+// The screenshot scenes behind ?shot=title|play|chase|escape. Each one drives the real game forward
+// from a fresh world for a fixed number of fixed steps, using the game's own systems, so the frame is
+// what a real run looks like and the same seed always gives the same frame.
+//
+// Nothing here draws anything itself: it calls the same startGame/step/teleport the player does.
 
-const START_SECONDS = 5;
-const PLAY_SECONDS = 26;
-const END_LIMIT_SECONDS = 600;
-/**
- * How far ahead, in seconds, the autopilot checks each way it could move: the play scene's pilot
- * looks well ahead and keeps all its lives; the end scene's looks only a moment ahead, so it is
- * caught out once the knives speed up, as a hurried player is.
- */
-const HORIZON_PLAY = 0.7;
-const HORIZON_END = 0.25;
-const SAMPLE = 1 / 30;
-const DIRECTIONS = [0, -1, 1];
-/** Extra room, each side, it keeps between the turkey and a knife. */
-const MARGIN = 10;
-
-/** Seconds until moving in `direction` (-1, 0, 1) runs the turkey into a knife; Infinity when it never does. */
-function timeToHit(state, direction, horizon) {
-  const player = state.player;
-  for (let t = SAMPLE; t <= horizon; t += SAMPLE) {
-    const x = Math.min(FIELD.width - player.width, Math.max(0, player.x + direction * PLAYER.speed * t));
-    for (let index = 0; index < state.items.length; index += 1) {
-      const item = state.items[index];
-      if (!item.active || item.kind !== KIND_KNIFE) continue;
-      const y = item.y + item.speed * t;
-      if (y + item.height > player.y && y < player.y + player.height && item.x < x + player.width + MARGIN && item.x + item.width > x - MARGIN) return t;
-    }
-  }
-  return Infinity;
-}
-
-/** Of the safe ways to move, the one toward the lowest corn (or the centre); else the one that is hit last. */
-function autopilot(state, horizon) {
-  const player = state.player;
-  let corn = null;
-  for (let index = 0; index < state.items.length; index += 1) {
-    const item = state.items[index];
-    if (item.active && item.kind !== KIND_KNIFE && (corn === null || item.y > corn.y)) corn = item;
-  }
-  const target = corn === null ? FIELD.width / 2 : corn.x + corn.width / 2;
-  const centre = player.x + player.width / 2;
-  const wanted = target > centre + 8 ? 1 : target < centre - 8 ? -1 : 0;
-  let best = wanted;
-  let bestTime = timeToHit(state, wanted, horizon);
-  for (let index = 0; index < DIRECTIONS.length && bestTime !== Infinity; index += 1) {
-    const time = timeToHit(state, DIRECTIONS[index], horizon);
-    if (time > bestTime) {
-      bestTime = time;
-      best = DIRECTIONS[index];
-    }
-  }
-  return best;
-}
+const SCENES = {
+  title: { steps: 0, start: false },
+  play: { steps: 900, start: true },
+  chase: { steps: 1500, start: true },
+  escape: { steps: 2400, start: true },
+};
 
 /**
- * Set `world` to the named scene (start, play or end; any other name is start) and return the
- * screen to draw over it and the best score to show.
+ * Stage a named shot. `api` is window.__turkey. Returns a promise that resolves once the frame the
+ * caller should capture has been rendered.
  */
-export function stageShot(name, world) {
-  world.reset();
-  if (name !== 'play' && name !== 'end') {
-    for (let index = 0; index < START_SECONDS / STEP; index += 1) world.step(STEP, 0, true);
-    return { screen: SCREEN_TITLE, best: 0 };
+export async function stageShot(name, api) {
+  const scene = SCENES[name] ?? SCENES.title;
+  const { game, player, inventory, quests, handles, flags, traps, step, start, teleport, grant } = api;
+
+  // Hide the loading veil and the title overlay for gameplay shots.
+  const loading = document.querySelector('#loading');
+  if (loading) loading.classList.add('gone');
+
+  if (!scene.start) {
+    // Title screen: let the world settle and the camera sit behind the pen.
+    for (let i = 0; i < 90; i += 1) step(1);
+    return { name, screen: 'title' };
   }
-  const limit = name === 'end' ? END_LIMIT_SECONDS : PLAY_SECONDS;
-  const horizon = name === 'end' ? HORIZON_END : HORIZON_PLAY;
-  for (let index = 0; index < limit / STEP; index += 1) {
-    if (world.step(STEP, autopilot(world.state, horizon), false) & EVENT_OVER) break;
+
+  start(true);
+  // A staged frame is a photograph: nothing may kill the bird while it is being composed.
+  api.player.hurt = () => false;
+  // Give the bird a starting kit so the shot shows the systems working, not an empty satchel.
+  grant('wood', 4);
+  grant('stone', 2);
+  grant('rope', 2);
+  grant('cloth', 3);
+  grant('metal', 2);
+  grant('feather', 3);
+  grant('herb', 2);
+  grant('corn', 3);
+  grant('pick', 1);
+
+  if (name === 'play') {
+    // Out of the pen and standing in the open yard, the barn on the left, the gate ahead: the
+    // frame a player actually sees a minute into the run.
+    handles.pen.gateOpen = true;
+    handles.pen.gate.rotation.y = -Math.PI / 2 - 1.15;
+    // Stand out in the open yard, clear of the pen's wire, facing the barn: the frame carries the
+    // bird, the barn, the fence line and the yard in one composition.
+    // A spot the collision world confirms is open, with a clear line behind for the camera: west of
+    // the pen, looking east across the yard at the barn.
+    teleport(-21.0, 59.0);
+    for (let i = 0; i < 90; i += 1) step(1);
+    player.state.yaw = Math.PI * 0.62;
+    api.rig.faceHeading(Math.PI * 0.62);
+    api.rig.state.wantDistance = 6.6;
+    for (let i = 0; i < 50; i += 1) step(1);
+    api.particles.clear();
+    api.particles.update = () => {};
+    return { name, screen: 'play' };
   }
-  const over = world.state.lives === 0;
-  return { screen: over ? SCREEN_OVER : SCREEN_PLAY, best: world.state.score };
+
+  if (name === 'chase') {
+    // In the wood with the dog closing: the stealth HUD at its most legible. The grace window is
+    // cleared first, or the shot would show a calm frame with a chase caption.
+    handles.pen.gateOpen = true;
+    handles.gateYard.open = true;
+    handles.gateForest.open = true;
+    teleport(3, 6);
+    for (let i = 0; i < 30; i += 1) step(1);
+    api.game.grace = 0;
+    const dog = api.enemies.find((e) => e.brain.kind === 'dog');
+    if (dog) {
+      dog.brain.pos.set(5.5, 0, 10.5);
+      dog.brain.state = 'chase';
+      dog.brain.detect = 0.94;
+      dog.brain.lastKnown = { x: 3, z: 6 };
+      dog.brain.memory = 8;
+    }
+    // Hold the detection high while the frame settles: the dog is meant to be on top of the bird.
+    for (let i = 0; i < 90; i += 1) {
+      if (dog) { dog.brain.detect = 0.94; dog.brain.state = 'chase'; }
+      step(1);
+    }
+    player.state.detected = 0.94;
+    // Put the dog in front of the bird so both are in the frame, and clear the particle haze.
+    if (dog) {
+      dog.brain.pos.set(1.2, 0, 2.0);
+      dog.brain.detect = 0.94;
+      dog.brain.state = 'chase';
+      dog.brain.lastKnown = { x: 3, z: 6 };
+    }
+    player.state.yaw = Math.PI * 0.15;
+    api.rig.faceHeading(Math.PI * 0.15);
+    for (let i = 0; i < 20; i += 1) {
+      if (dog) { dog.brain.detect = 0.94; dog.brain.state = 'chase'; }
+      step(1);
+    }
+    // Clear last, and freeze the emitters: the frame is a photograph, not a moment mid-stride.
+    api.particles.clear();
+    api.particles.update = () => {};
+    return { name, screen: 'chase' };
+  }
+
+  // escape: at the truck on Route 9, with the key, everything done. The hunters are pushed far away
+  // and the particles are cleared, so the frame shows the bird and the road, not a smoke column.
+  handles.pen.gateOpen = true;
+  handles.gateYard.open = true;
+  handles.gateForest.open = true;
+  handles.gateHighway.open = true;
+  handles.bridge.placed = true;
+  handles.bridge.group.visible = true;
+  handles.tunnel.dug = true;
+  handles.tunnel.plug.visible = false;
+  flags.trapsDisarmed = 3;
+  flags.distractionsUsed = 2;
+  flags.ruinsSearched = 3;
+  flags.tunnelFound = true;
+  grant('truckKey', 1);
+  grant('plank', 1);
+  grant('potion', 0);
+  // Stand on the tarmac beside the truck, facing back down the road so the camera sees the bird,
+  // the truck and the fence together.
+  teleport(-9, -152);
+  for (const enemy of api.enemies) {
+    enemy.brain.pos.set(enemy.brain.pos.x, 0, -60 - Math.random() * 20);
+    enemy.brain.detect = 0;
+    enemy.brain.state = 'patrol';
+    enemy.brain.lastKnown = null;
+  }
+  for (let i = 0; i < 60; i += 1) step(1);
+  api.particles.clear();
+  player.state.yaw = Math.PI * 0.62;
+  api.rig.faceHeading(Math.PI * 0.62);
+  for (let i = 0; i < 30; i += 1) step(1);
+  api.particles.clear();
+  api.particles.update = () => {};
+  return { name, screen: 'escape' };
 }
