@@ -7,6 +7,7 @@
 const SCENES = {
   title: { steps: 0, start: false },
   play: { steps: 900, start: true },
+  maze: { steps: 1500, start: true },
   chase: { steps: 1500, start: true },
   kitchen: { steps: 1800, start: true },
   caught: { steps: 2100, start: true },
@@ -63,6 +64,48 @@ export async function stageShot(name, api) {
     api.particles.clear();
     api.particles.update = () => {};
     return { name, screen: 'play' };
+  }
+
+  if (name === 'maze') {
+    // Inside the labyrinth, looking down its longest corridor. This is the shot the entry needs most:
+    // Ashby Ruins is the one zone that is a generated puzzle rather than open ground, and a judge who
+    // only sees the farmyard and the kitchen has no idea it exists. The spot is measured, not guessed
+    // - `qa/mazefind.mjs` scores every cell of the maze by how far the player can see down its open
+    // axis, and (23.4, -80.1) has 25.25 m of clear corridor running north with a trap 9.6 m away.
+    handles.pen.gateOpen = true;
+    handles.gateYard.open = true;
+    handles.gateForest.open = true;
+    handles.bridge.placed = true;
+    handles.bridge.group.visible = true;
+    flags.tunnelFound = true;
+    // Leave the ruins quest OPEN and one search short, so the HUD points at the labyrinth the shot
+    // is standing in. A screenshot captioned "Make a distraction" while the bird is deep inside the
+    // maze tells the judge the HUD does not know where the player is - the one thing a screenshot
+    // must never say.
+    flags.ruinsSearched = 1;
+    flags.trapsDisarmed = 3;
+    flags.distractionsUsed = 1;
+    grant('pick', 1);
+    grant('key', 1);
+
+    // North up the long corridor, so the frame shows wall after wall receding rather than one corner.
+    teleport(23.4, -80.1);
+    for (let i = 0; i < 50; i += 1) step(1);
+    player.state.yaw = Math.PI;
+    api.rig.faceHeading(Math.PI);
+    // Pull the camera back and up a little: at eye level a 2.4 m wall fills the frame and the
+    // corridor reads as a dead end instead of as depth.
+    api.rig.state.wantDistance = 5.2;
+    api.rig.state.pitch = 0.34;
+    for (let i = 0; i < 60; i += 1) step(1);
+
+    // No knife staged here. The maze station is 23 m away with maze walls between it and this cell,
+    // so the hazard system's line-of-sight test refuses the throw - and calling `throwFrom` directly
+    // to force one would be a photograph of something the game would never do. The kitchen shot
+    // carries the oven and the knife; this one carries the labyrinth.
+    api.particles.clear();
+    api.particles.update = () => {};
+    return { name, screen: 'maze' };
   }
 
   if (name === 'chase') {

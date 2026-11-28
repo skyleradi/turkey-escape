@@ -1,6 +1,6 @@
 [
-  { "name": "1-farm.jpg", "query": "?shot=play&seed=1" },
-  { "name": "2-kitchen.jpg", "query": "?shot=kitchen&seed=1" },
+  { "name": "1-kitchen.jpg", "query": "?shot=kitchen&seed=1" },
+  { "name": "2-maze.jpg", "query": "?shot=maze&seed=1" },
   { "name": "3-title.jpg", "query": "?shot=title&seed=1" },
-  { "name": "4-escape.jpg", "query": "?shot=escape&seed=1" }
+  { "name": "4-caught.jpg", "query": "?shot=caught&seed=1" }
 ]
