@@ -17,8 +17,15 @@ const THROW_COOLDOWN = 2.6;
 const THROW_WINDUP = 0.55;
 
 export function createKitchenHazards(scene, handles, options = {}) {
+  // The oven and the carving station can appear more than once: the highway has the last kitchen and
+  // the ruin maze has one of its own, so a wrong turn in the labyrinth can end at a lit oven. The
+  // first pair stays `oven`/`station` for the callers that only know about one.
   const oven = handles.oven;
   const station = handles.carvingStation;
+  const extraStations = [handles.carvingStationMaze].filter((s) => s && s !== station);
+  const stations = [station, ...extraStations].filter(Boolean);
+  const extraOvens = [handles.ovenMaze, handles.ovenHighway].filter((o) => o && o !== oven);
+  const ovens = [oven, ...extraOvens].filter(Boolean);
 
   const knives = [];
   const MAX_KNIVES = 3;
@@ -83,15 +90,21 @@ export function createKitchenHazards(scene, handles, options = {}) {
     //
     // It is not instant death: heat damages fast, which leaves a moment to scramble clear. That
     // moment is the whole point. A one-frame kill is unfair; a two-second burn is a rescue.
-    if (oven) {
-      const mouth = oven.mouth();
+    // Every oven in the world is checked, not just the highway one. The maze kitchen is a real oven
+    // with a real mouth: if it only animated and never burned, the dead end it sits in would be a
+    // decoration with a fire painted on it.
+    let deepest = 0;
+    let nearestHeat = 0;
+    let nearestOven = oven;
+    for (const stove of ovens) {
+      const mouth = stove.mouth();
       const dx = p.pos.x - mouth.x;
       const dz = p.pos.z - mouth.z;
       const reach = Math.hypot(dx, dz);
 
       // Which side of the oven is the bird on? The mouth faces +Z in the oven's local frame, so a
       // bird behind the stove is not in front of the fire.
-      const facing = new THREE.Vector3(Math.sin(oven.yaw), 0, Math.cos(oven.yaw));
+      const facing = new THREE.Vector3(Math.sin(stove.yaw), 0, Math.cos(stove.yaw));
       const towardBird = new THREE.Vector3(dx, 0, dz);
       const inFront = towardBird.lengthSq() > 1e-6
         ? towardBird.normalize().dot(facing) > 0.25
@@ -102,25 +115,32 @@ export function createKitchenHazards(scene, handles, options = {}) {
       // the fire.
       const chestY = p.pos.y + 0.4;
       const dy = Math.abs(chestY - mouth.y);
-      const vertical = dy < oven.mouthH * 0.5 + 0.45;
+      const vertical = dy < stove.mouthH * 0.5 + 0.45;
 
       // Depth: 1 pressed right into the recess, 0 at the edge of reach.
       const depth = inFront && vertical ? Math.max(0, 1 - reach / OVEN_REACH) : 0;
-      state.ovenDepth = depth;
-      state.inOven = depth > 0.12;
 
-      const distToOven = Math.hypot(p.pos.x - oven.x, p.pos.z - oven.z);
+      const distToOven = Math.hypot(p.pos.x - stove.x, p.pos.z - stove.z);
       const wantHeat = Math.max(0, 1 - distToOven / 14);
-      state.heat += (wantHeat - state.heat) * Math.min(1, dt * 2.2);
-      oven.update(time, 0.55 + state.heat * 0.75);
+      stove.update(time, 0.55 + wantHeat * 0.75);
       // The door swings open when the bird is close, which is the visual tell that it is live.
-      oven.setDoor(distToOven < 9);
+      stove.setDoor(distToOven < 9);
 
-      if (state.inOven && p.alive) {
+      if (wantHeat > nearestHeat) { nearestHeat = wantHeat; nearestOven = stove; }
+      if (depth > deepest) deepest = depth;
+      if (depth > 0.12 && p.alive) {
         // At the edge it is a warning; pressed into the recess it is fatal fast.
         const rate = 26 + depth * 118;
         onOvenDamage(rate * dt, depth);
       }
+    }
+    state.ovenDepth = deepest;
+    state.inOven = deepest > 0.12;
+    state.heat += (nearestHeat - state.heat) * Math.min(1, dt * 2.2);
+    if (nearestOven && nearestOven !== oven) {
+      // Keep the single-oven callers (audio, the HUD's heat readout) pointed at whichever stove is
+      // actually hot, so the fire sound does not play from a cold kitchen across the valley.
+      state.activeOven = nearestOven;
     }
 
     // ---- The knives
@@ -128,29 +148,41 @@ export function createKitchenHazards(scene, handles, options = {}) {
     // The cook throws when the bird is in the kitchen yard and in line of sight. The wind-up is a
     // real delay: a knife with no telegraph is a coin flip, and the brief asks for a game that is
     // fair to a narrow escape.
-    if (station) {
-      state.cooldown = Math.max(0, state.cooldown - dt);
-      const dx = p.pos.x - station.x;
-      const dz = p.pos.z - station.z;
+    // Every carving station throws, not just the highway one. The maze station is the cook who works
+    // the labyrinth: without it the dead end it stands in is a red box with a knife painted on it.
+    state.cooldown = Math.max(0, state.cooldown - dt);
+    let inRangeOf = null;
+    let nearestStation = null;
+    let nearestDist = Infinity;
+    for (const post of stations) {
+      const dx = p.pos.x - post.x;
+      const dz = p.pos.z - post.z;
       const dist = Math.hypot(dx, dz);
+      if (dist < nearestDist) { nearestDist = dist; nearestStation = post; }
       const inRange = dist < 22 && dist > 2.2 && p.alive && !p.hidden;
-
-      if (state.windup > 0) {
-        state.windup -= dt;
-        if (state.windup <= 0) {
-          // Release: aim at where the bird is now, with a small lead so a straight line is punished.
-          const target = new THREE.Vector3(p.pos.x + p.vel.x * 0.18, p.pos.y + 0.55, p.pos.z + p.vel.z * 0.18);
-          const origin = new THREE.Vector3(station.x, station.baseY + 1.5, station.z);
-          const knife = freeKnife();
-          knife.throwFrom(origin, target, 15.5 + Math.random() * 4);
-          state.thrown += 1;
-          state.justThrew = true;
-          state.cooldown = THROW_COOLDOWN;
-        }
-      } else if (inRange && state.cooldown <= 0) {
-        state.windup = THROW_WINDUP;
-      }
+      if (inRange && !inRangeOf) inRangeOf = post;
     }
+
+    if (state.windup > 0) {
+      state.windup -= dt;
+      if (state.windup <= 0) {
+        // Release: aim at where the bird is now, with a small lead so a straight line is punished.
+        const from = state.windupFrom ?? station;
+        const target = new THREE.Vector3(p.pos.x + p.vel.x * 0.18, p.pos.y + 0.55, p.pos.z + p.vel.z * 0.18);
+        const origin = new THREE.Vector3(from.x, from.baseY + 1.5, from.z);
+        const knife = freeKnife();
+        knife.throwFrom(origin, target, 15.5 + Math.random() * 4);
+        state.thrown += 1;
+        state.justThrew = true;
+        state.cooldown = THROW_COOLDOWN;
+        state.windupFrom = null;
+      }
+    } else if (inRangeOf && state.cooldown <= 0) {
+      state.windup = THROW_WINDUP;
+      // Remember which cook started the throw, so the knife leaves the right station.
+      state.windupFrom = inRangeOf;
+    }
+    if (nearestStation && nearestStation !== station) state.activeStation = nearestStation;
 
     // ---- Knives in flight, with a swept hit test
     for (const knife of knives) {

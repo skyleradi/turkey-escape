@@ -34,7 +34,7 @@ const RIVER = Object.freeze({ z0: -52, z1: -16 });
  * Structure: anything that encloses the player. These are drawn at a minimum stroke of 2.4 px so a
  * 0.18 m fence stave still reads as a wall at map scale. Without this the arenas vanish.
  */
-const STRUCTURE = new Set(['fence', 'pen', 'wall', 'ruin', 'tunnel-plug', 'log']);
+const STRUCTURE = new Set(['fence', 'pen', 'wall', 'ruin', 'tunnel-plug', 'log', 'maze']);
 
 /** Buildings: drawn as filled footprints at true size, because their bulk is the point. */
 const BUILDING = new Set(['barn', 'house', 'shed', 'coop', 'mill', 'tower', 'prep-table']);
@@ -53,6 +53,7 @@ const STRUCTURE_COLOR = {
   ruin: '#9a9284',
   'tunnel-plug': '#8a6f4e',
   log: '#6a5330',
+  maze: '#c0b8a4',
 };
 
 /** Building fill by tag. */

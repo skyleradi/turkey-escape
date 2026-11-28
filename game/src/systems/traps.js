@@ -63,11 +63,27 @@ export function createTrap(x, z) {
   };
 }
 
-/** The traps the hunters left on the trails, in the wood and the ruins. */
-export function placeTraps() {
+/**
+ * The traps the hunters left on the trails, in the wood and the ruins.
+ *
+ * `maze` is optional: when the ruin maze exists, its six dead ends each get a trap, which is what
+ * makes a wrong turn in the labyrinth cost something. The four trail traps in the wood stay where
+ * they were — an open-zone trap teaches the mechanic before the maze punishes a wrong guess.
+ */
+export function placeTraps(maze = null) {
   const spots = [
     [12.5, 6.5], [-15.5, 3.0], [27.0, -8.0], [-32.0, 10.5],
-    [8.0, -24.0], [-20.0, -40.0], [16.0, -68.0], [-6.0, -76.0],
   ];
-  return spots.map(([x, z]) => createTrap(x, z));
+  const traps = spots.map(([x, z]) => createTrap(x, z));
+
+  // Dead-end traps, one per dead end. Offset a little from the cell centre so the X on the map is not
+  // hidden under the wall corner, and skipped if a dead end somehow sits on the entrance cell.
+  for (const dead of maze?.deadEnds ?? []) {
+    const onEntrance = Math.hypot(dead.x - (maze?.entrance?.x ?? 0), dead.z - (maze?.entrance?.z ?? 0)) < 3;
+    const onExit = Math.hypot(dead.x - (maze?.exit?.x ?? 0), dead.z - (maze?.exit?.z ?? 0)) < 3;
+    if (onEntrance || onExit) continue;
+    traps.push(createTrap(dead.x, dead.z));
+  }
+
+  return traps;
 }

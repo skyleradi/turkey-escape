@@ -10,6 +10,7 @@ import {
   buildRuin, buildTent, buildWatchtower, buildCampfire, buildSign, buildMailbox, mesh,
 } from './props.js';
 import { buildOven, buildCarvingStation, buildKitchenYard, buildCarvingKnife } from './kitchen.js';
+import { buildMaze } from './maze.js';
 
 /** Build the whole world. Returns { group, handles, colliders }. */
 export function buildWorld(random, collision) {
@@ -255,17 +256,56 @@ export function buildWorld(random, collision) {
   collision.addBox(52, -34, 7.5, 0.5, { top: logY + 0.9, bottom: logY - 0.4, tag: 'log' });
 
   // ---------------------------------------------------------------- VILLAGE (z -92..-52)
-  for (const [rx, rz] of [[-20, -66], [14, -74], [-8, -84], [26, -62]]) {
+  // The ruins are a maze, not scenery. A turkey that can walk around every obstacle in a zone is not
+  // escaping anything, so Ashby Ruins is a real labyrinth: one entrance at the south, one exit at the
+  // north, six dead ends, and the traps go in the dead ends because that is where a wrong guess costs
+  // you. The generator is a perfect-maze backtracker, so the exit is always reachable — the difficulty
+  // is finding it, not being locked out.
+  // 15 x 11 cells of 3.4 m is 51 x 37.4 m. The zone runs z -92..-52, so the maze sits from -92 to
+  // -54.6 with 2.6 m of clearance at the north edge for the route to the camp gate at z = -96.
+  const maze = buildMaze(collision, { seed: 0x5eed1, origin: { x: -25.9, z: -92 } });
+  add(maze.group);
+  handles.maze = maze;
+
+  // A second kitchen inside the labyrinth. The brief names the oven and the carving knife as the
+  // things the bird escapes, and a hazard that only exists in the last 30 m means the maze has no
+  // teeth: it is a navigation puzzle with nothing hunting in it. This one sits in the dead end nearest
+  // the middle of the maze, so a wrong turn can end at a lit oven rather than at a wall.
+  {
+    const mid = maze.deadEnds
+      .map((d) => ({ d, dist: Math.hypot(d.x, d.z + 73) }))
+      .sort((a, b) => a.dist - b.dist)[0]?.d ?? { x: maze.entrance.x, z: maze.entrance.z };
+    const oven2 = buildOven(mid.x, mid.z, Math.PI * 0.4);
+    add(oven2.group);
+    collision.addBox(mid.x, mid.z, 0.85, 0.6, { top: oven2.baseY + 1.3, tag: 'oven' });
+    handles.ovenMaze = oven2;
+
+    // The carving station goes one cell back toward the entrance, so the bird meets the knife before
+    // it reaches the oven and learns to keep moving.
+    const stationAt = { x: mid.x + 1.9, z: mid.z + 2.2 };
+    const station2 = buildCarvingStation(stationAt.x, stationAt.z, Math.PI * 1.15);
+    add(station2.group);
+    collision.addBox(stationAt.x, stationAt.z, 0.7, 0.45, { top: station2.baseY + 1.0, tag: 'carving-station' });
+    handles.carvingStationMaze = station2;
+  }
+  // The ruin stubs move to the margins, outside the maze footprint, so they read as the remains of
+  // whatever used to be here rather than as an alternative route around the labyrinth.
+  for (const [rx, rz] of [[-40, -66], [38, -74], [-42, -84], [40, -60]]) {
     const ruin = buildRuin(random, collision, rx, rz);
     add(ruin.group);
     handles.ruins.push({ ...ruin, x: rx, z: rz });
   }
-  // A broken road through the ruins.
-  add(mesh(new THREE.BoxGeometry(6, 0.1, 38), new THREE.MeshStandardMaterial({ color: 0x54514a, roughness: 1 }), 0, groundHeightAt(0, -72) + 0.05, -72, false));
-  // Rubble and dead trees.
+  // A broken road that stops at the maze's south wall, so the maze is on the route rather than
+  // beside it: the player has to go through, not around.
+  add(mesh(new THREE.BoxGeometry(6, 0.1, 10), new THREE.MeshStandardMaterial({ color: 0x54514a, roughness: 1 }), 0, groundHeightAt(0, -95) + 0.05, -95, false));
+  // Rubble and dead trees, kept outside the maze bounds so nothing spawns inside a wall.
   for (let i = 0; i < 34; i += 1) {
-    const x = range(random, -46, 46);
-    const z = range(random, -90, -54);
+    let x = range(random, -46, 46);
+    let z = range(random, -90, -54);
+    if (maze.contains(x, z)) {
+      // Push it to the margin rather than skipping, so the count stays the same.
+      x = x < 0 ? range(random, -46, -30) : range(random, 30, 46);
+    }
     add(makeRock(random, x, z, range(random, 0.4, 1.1)));
   }
   for (const [dx, dz] of [[-34, -70], [33, -80], [-27, -88], [8, -58]]) {

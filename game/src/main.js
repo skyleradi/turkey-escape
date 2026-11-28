@@ -106,7 +106,7 @@ const hunterC = addEnemy('hunter', { ...AI.hunter, colors: { skin: 0xbb9068, clo
 // ---- Pickups and traps
 const pickups = scatterPickups(random);
 for (const p of pickups) scene.add(p.mesh);
-const traps = placeTraps();
+const traps = placeTraps(world.handles.maze);
 for (const trap of traps) scene.add(trap.group);
 
 // ---- Interaction targets
