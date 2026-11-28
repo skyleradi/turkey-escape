@@ -239,6 +239,23 @@ if (existsSync(gameSource)) {
     mkdirSync(dirname(target), { recursive: true });
     copyFileSync(join(gameSource, rel), target);
   }
+
+  // A copy that silently dropped a file would still produce a dossier the gate accepts, so the
+  // staged tree is walked back and compared against what was counted. A mismatch is a bug in this
+  // program, not in the game, and it must not reach the upload.
+  const staged = listFiles(join(outputDir, 'game'));
+  if (staged.found.length !== found.length) {
+    gameReport.problems.push(
+      `staged game/ holds ${staged.found.length} files but ${found.length} were counted`,
+    );
+  }
+  let stagedBytes = 0;
+  for (const rel of staged.found) stagedBytes += statSync(join(outputDir, 'game', rel)).size;
+  if (stagedBytes !== gameReport.bytes) {
+    gameReport.problems.push(
+      `staged game/ is ${stagedBytes} bytes but ${gameReport.bytes} were counted`,
+    );
+  }
 }
 
 const shotsSource = join(root, 'screenshots');
