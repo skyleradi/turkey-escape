@@ -253,7 +253,7 @@ const quests = createQuests({ player, inventory, handles, flags });
 const routeGuide = createRouteGuide({ player, inventory, handles, flags });
 // The atlas draws the valley from the collision world itself, so the map on the M panel cannot
 // disagree with the geometry the player is walking through.
-const atlas = createAtlas({ collision, handles, zones: ZONES, player });
+const atlas = createAtlas({ collision, handles, zones: ZONES, player, traps, pickups, enemies });
 quests.onEvent((type, quest) => {
   if (type === 'complete') {
     audio.play('quest');

@@ -63,6 +63,13 @@ const STYLE = `
 .atlaslegend .k.green { color: #7d9a5a; }
 .atlaslegend .k.white { color: #fff; }
 .atlaslegend .k.white::before { width: 5px; height: 5px; border-radius: 50%; }
+.atlaslegend .k.cage { color: #b8bec2; }
+.atlaslegend .k.wall { color: #a89f8c; }
+.atlaslegend .k.red { color: #e0783c; }
+.atlaslegend .k.amber { color: #e08a3c; }
+.atlaslegend .k.amber::before { width: 5px; height: 5px; border-radius: 50%; }
+.atlaslegend .k.dot { color: #d9a833; }
+.atlaslegend .k.dot::before { width: 5px; height: 5px; border-radius: 50%; }
 .qobj { font-size: 10.5px; line-height: 1.75; color: var(--dim); letter-spacing: .04em; }
 .qobj.done { color: #7d9a5a; text-decoration: line-through; text-decoration-color: rgba(125,154,90,.5); }
 
@@ -585,7 +592,7 @@ export function createUI(root) {
       <h2>The Valley</h2>
       <div class="sub">Hollow Creek Farm to Route 9 · press <b>M</b> to close</div>
       <canvas id="atlas" class="atlas"></canvas>
-      <div class="atlaslegend"><span class="k gold">gate</span><span class="k green">open</span><span class="k white">you</span></div>
+      <div class="atlaslegend"><span class="k cage">cage</span><span class="k wall">wall</span><span class="k gold">gate</span><span class="k green">open</span><span class="k red">hazard</span><span class="k amber">enemy</span><span class="k dot">pickup</span><span class="k white">you</span></div>
       ${rows}
       <div class="row" style="margin-top:16px;border:0"><label>Distance walked</label><span class="val">${Math.round(state.distance)} m</span></div>
       <div class="row" style="border:0"><label>Quests complete</label><span class="val">${state.questsDone}/${state.questsTotal}</span></div>
